@@ -173,6 +173,17 @@ while true; do
     fi
 done
 
+# Saved profile from optional (/etc/ulu/optional-<profile>), reapplied on top of the variant
+SAVED_PROFILE=""
+for marker in /etc/ulu/optional-*; do
+    [ -e "$marker" ] || continue
+    SAVED_PROFILE="${marker#/etc/ulu/optional-}"
+    break
+done
+if [ -n "$SAVED_PROFILE" ]; then
+    echo "Saved profile: optional-$SAVED_PROFILE (will be reapplied)"
+fi
+
 # Download the ULU files
 if ! command -v git >/dev/null 2>&1; then
     echo "Error: git is required but is not installed."
@@ -198,6 +209,19 @@ install_ulu_package ulu-root-programs
 case "$choice" in
     2) install_ulu_package ulu-nvidia-patch ;;   # NVIDIA Desktop
     3) install_ulu_package ulu-root-laptop ;;    # AMD/INTEL Laptop
+esac
+
+# The profile chosen in optional goes on top of the variant (same files optional installs)
+case "$SAVED_PROFILE" in
+    "") ;;
+    performance) install_ulu_package ulu-optional-performance ;;
+    amd)
+        install_ulu_package ulu-optional-performance etc/sysctl.conf
+        install_ulu_package ulu-optional-amd
+        ;;
+    llm) install_ulu_package ulu-optional-llm ;;
+    server) install_ulu_package ulu-optional-server ;;
+    *) echo "Warning: unknown saved profile optional-$SAVED_PROFILE in /etc/ulu, skipping it." >&2 ;;
 esac
 
 # Every file must be replaced and verified before going any further
