@@ -173,11 +173,11 @@ while true; do
     fi
 done
 
-# Saved profile from optional (/etc/ulu/optional-<profile>), reapplied on top of the variant
+# Saved profile from optional (/ulu/optional-<profile>), reapplied on top of the variant
 SAVED_PROFILE=""
-for marker in /etc/ulu/optional-*; do
+for marker in /ulu/optional-*; do
     [ -e "$marker" ] || continue
-    SAVED_PROFILE="${marker#/etc/ulu/optional-}"
+    SAVED_PROFILE="${marker#/ulu/optional-}"
     break
 done
 if [ -n "$SAVED_PROFILE" ]; then
@@ -221,7 +221,7 @@ case "$SAVED_PROFILE" in
         ;;
     llm) install_ulu_package ulu-optional-llm ;;
     server) install_ulu_package ulu-optional-server ;;
-    *) echo "Warning: unknown saved profile optional-$SAVED_PROFILE in /etc/ulu, skipping it." >&2 ;;
+    *) echo "Warning: unknown saved profile optional-$SAVED_PROFILE in /ulu, skipping it." >&2 ;;
 esac
 
 # Every file must be replaced and verified before going any further
