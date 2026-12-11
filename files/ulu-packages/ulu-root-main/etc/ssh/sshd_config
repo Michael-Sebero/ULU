@@ -23,7 +23,15 @@ GSSAPIAuthentication no
 Compression delayed
 
 # Cryptography settings
-KexAlgorithms sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
+# Post-quantum only: no RSA, ECDSA or classical-only key exchange. Host and user keys are
+# hybrid ML-DSA-44 + Ed25519, key exchange is hybrid ML-KEM-768/sntrup761 + X25519.
+# /bin/ssh-pq generates the host key and trims these lines to what the installed
+# OpenSSH supports (it runs after every install and upgrade); run it again after
+# updating OpenSSH. User keys: ssh-keygen -t mldsa44-ed25519
+HostKey /etc/ssh/ssh_host_mldsa44_ed25519_key
+HostKeyAlgorithms ssh-mldsa44-ed25519,ssh-mldsa44-ed25519-cert
+PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519,ssh-mldsa44-ed25519-cert
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
 Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com
 MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com
 

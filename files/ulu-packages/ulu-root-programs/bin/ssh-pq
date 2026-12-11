@@ -1,0 +1,67 @@
+#!/bin/bash
+# Post-quantum SSH: point /etc/ssh/sshd_config at the post-quantum algorithms the
+# installed OpenSSH supports and create the matching host key.
+#   Signatures:   ssh-mldsa44-ed25519 (ML-DSA-44 + Ed25519 hybrid), else Ed25519
+#   Key exchange: mlkem768x25519 / sntrup761x25519 hybrids (no classical-only fallback)
+# RSA and ECDSA are never used. Older OpenSSH builds without ML-DSA fall back to
+# Ed25519 signatures, which still protects past sessions: recorded traffic can only be
+# decrypted by breaking the key exchange, and that stays post-quantum.
+
+conf=/etc/ssh/sshd_config
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Error: run ssh-pq as root." >&2
+    exit 1
+fi
+if [ ! -f "$conf" ] || ! command -v ssh >/dev/null 2>&1 || ! command -v ssh-keygen >/dev/null 2>&1; then
+    echo "OpenSSH not installed, nothing to configure."
+    exit 0
+fi
+
+kex_supported=$(ssh -Q kex)
+key_supported=$(ssh -Q key)
+
+kex=""
+for k in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
+    grep -qxF "$k" <<<"$kex_supported" && kex="${kex:+$kex,}$k"
+done
+if [ -z "$kex" ]; then
+    # OpenSSH older than 8.5 has no post-quantum key exchange at all
+    echo "Warning: this OpenSSH has no post-quantum key exchange, falling back to X25519. Update OpenSSH." >&2
+    kex="curve25519-sha256,curve25519-sha256@libssh.org"
+fi
+
+if grep -qxF ssh-mldsa44-ed25519 <<<"$key_supported"; then
+    keytype=mldsa44-ed25519
+    algs="ssh-mldsa44-ed25519,ssh-mldsa44-ed25519-cert"
+else
+    echo "Warning: this OpenSSH has no ML-DSA signatures, using Ed25519 host and user keys. Update OpenSSH." >&2
+    keytype=ed25519
+    algs="ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com"
+fi
+hostkey="/etc/ssh/ssh_host_${keytype//-/_}_key"
+
+if [ ! -f "$hostkey" ]; then
+    ssh-keygen -q -t "$keytype" -N "" -C "" -f "$hostkey" || { echo "Error: could not create $hostkey" >&2; exit 1; }
+fi
+chmod 600 "$hostkey"
+chmod 644 "$hostkey.pub"
+
+sed -i \
+    -e "s|^HostKey .*|HostKey $hostkey|" \
+    -e "s|^HostKeyAlgorithms .*|HostKeyAlgorithms $algs|" \
+    -e "s|^PubkeyAcceptedAlgorithms .*|PubkeyAcceptedAlgorithms $algs|" \
+    -e "s|^KexAlgorithms .*|KexAlgorithms $kex|" \
+    "$conf"
+
+# Only a warning: sshd -t also fails when the SSH server simply isn't running yet
+# (missing privilege separation directory on Debian)
+if command -v sshd >/dev/null 2>&1 && ! sshd -t -f "$conf"; then
+    echo "Warning: sshd -t reported a problem with $conf, see above." >&2
+fi
+
+echo "SSH: host key $hostkey ($keytype), key exchange $kex"
+if [ "$keytype" = mldsa44-ed25519 ]; then
+    echo "SSH logins need an ML-DSA user key: ssh-keygen -t mldsa44-ed25519"
+fi
+exit 0

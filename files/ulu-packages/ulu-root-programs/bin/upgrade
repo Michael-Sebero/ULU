@@ -235,6 +235,9 @@ if [ "${#FAILED_FILES[@]}" -gt 0 ]; then
 fi
 echo "All $REPLACED_COUNT files replaced and verified."
 
+# Post-quantum SSH settings for the installed OpenSSH version
+/bin/ssh-pq || echo "Warning: ssh-pq failed, SSH settings may not match this OpenSSH version." >&2
+
 # rc.local is run from a different path on s6 and OpenRC (same moves as the installer)
 if [ -d /etc/s6 ]; then
     mv -f /etc/rc.local /etc/s6/rc.local

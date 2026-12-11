@@ -108,6 +108,8 @@ done
 # /etc/ssh
 chmod 755 /etc/ssh             2>/dev/null || true
 chmod 600 /etc/ssh/sshd_config 2>/dev/null || true
+chmod 600 /etc/ssh/ssh_host_*_key     2>/dev/null || true
+chmod 644 /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true
 
 # /etc/audit
 chmod 750 /etc/audit             2>/dev/null || true

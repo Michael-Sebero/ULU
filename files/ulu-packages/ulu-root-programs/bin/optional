@@ -203,6 +203,9 @@ reset_profile() {
         return 1
     fi
 
+    # ulu-root-main put the stock sshd_config back: redo the post-quantum SSH settings
+    /bin/ssh-pq || echo "Warning: ssh-pq failed, SSH settings may not match this OpenSSH version." >&2
+
     # rc.local is run from a different path on s6 and OpenRC (same moves as upgrade)
     if [ -d /etc/s6 ]; then
         mv -f /etc/rc.local /etc/s6/rc.local

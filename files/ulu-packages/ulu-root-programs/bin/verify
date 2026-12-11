@@ -755,6 +755,40 @@ elif [ -f "/etc/rc.d/rc.local" ]; then
   verify_executable "/etc/rc.d/rc.local" "rc.d/rc.local"
 fi
 
+# MAC address randomization: NetworkManager's merged config (conf.d files can override
+# NetworkManager.conf), then the MAC each active wired/wireless device is really using
+echo -e "\n${BOLD}Checking MAC Address Randomization${RESET}"
+if command -v NetworkManager &>/dev/null; then
+  nm_config=$(NetworkManager --print-config 2>/dev/null)
+  if grep -qx 'wifi.cloned-mac-address=stable' <<<"$nm_config" \
+     && grep -qx 'ethernet.cloned-mac-address=stable' <<<"$nm_config" \
+     && grep -qx 'connection.stable-id=${CONNECTION}/${BOOT}' <<<"$nm_config"; then
+    echo -e "${GREEN}✓${RESET} NetworkManager - new MAC for every connection at every boot"
+    ((INSTALLED++))
+  else
+    echo -e "${RED}✗${RESET} NetworkManager - MAC randomization settings missing or overridden (see NetworkManager --print-config)"
+    ((MISSING++))
+  fi
+
+  if command -v nmcli &>/dev/null; then
+    while IFS=: read -r dev type state; do
+      case "$type" in ethernet|wifi) ;; *) continue ;; esac
+      [ "$state" = "connected" ] || continue
+      mac=$(cat "/sys/class/net/$dev/address" 2>/dev/null)
+      # Bit 0x02 of the first octet marks a locally administered (randomized) address
+      if [ -n "$mac" ] && (( 0x${mac%%:*} & 2 )); then
+        echo -e "${GREEN}✓${RESET} $dev - randomized MAC in use ($mac)"
+        ((INSTALLED++))
+      else
+        echo -e "${RED}✗${RESET} $dev - using its hardware MAC (${mac:-unknown}), check the connection's cloned-mac-address"
+        ((MISSING++))
+      fi
+    done < <(nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null)
+  fi
+else
+  echo -e "${YELLOW}⚠ ${RESET} NetworkManager not installed - MAC randomization not checked"
+fi
+
 # DNS Configuration (apt systems)
 if [ "$PKG_MANAGER" = "apt" ]; then
   echo -e "\n${BOLD}Checking DNS Configuration (apt-specific)${RESET}"

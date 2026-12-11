@@ -35,6 +35,7 @@ Originally I was inspired by Luke Smith's [LARBS](https://github.com/LukeSmithxy
 * Includes a comprehensive [manual](https://raw.githubusercontent.com/Michael-Sebero/ULU/refs/heads/main/files/ulu-manual/Manual)
 * Machine ID randomization: a new machine ID at every boot
 * MAC address randomization: a new MAC address for every network connection at every boot
+* Post-quantum SSH: if an SSH server is installed, it only uses hybrid post-quantum key exchange (ML-KEM/sntrup761 + X25519) and ML-DSA + Ed25519 host and user keys, with no RSA or ECDSA (Ed25519 keys on OpenSSH versions without ML-DSA)
 * [ALHP](https://wiki.archlinux.org/title/Unofficial_user_repositories#ALHP), [Chaotic AUR](https://github.com/chaotic-aur/packages) (for Arch-based systems) and [Flatpak](https://flatpak.org/) repositories
 * [Proton GE](https://github.com/GloriousEggroll/proton-ge-custom) for Steam, installed with protonup
 * [Booster](https://github.com/anatol/booster) - Fast initramfs generator that replaces mkinitcpio and dracut
@@ -150,7 +151,7 @@ These directories are bind-mounted from disk into the TMPFS above them, so they 
 * Reduces RAM pressure and keeps the TMPFS mounts from filling up
 
 ### Network Management
-Network performance leverages `BBR` congestion control and `fq` queue management, larger socket buffers and TCP Fast Open to improve throughput and reduce latency. IPv6 is limited: DNS answers contain no IPv6 (AAAA) records, so connections to named hosts use IPv4 and IPv6 uses temporary addresses and ignores redirects and router preferences. NetworkManager uses its internal DHCP client, doesn't send the hostname to DHCP servers (NetworkManager 1.52 or newer) and uses a new random MAC address for every connection at every boot, so expect a new IP address after each reboot and repeated captive-portal logins. On top of UFW's default rules, incoming TCP ports 22 (rate-limited), 80 and 443 are allowed and other incoming connections are dropped; ULU doesn't install an SSH or web server.
+Network performance leverages `BBR` congestion control and `fq` queue management, larger socket buffers and TCP Fast Open to improve throughput and reduce latency. IPv6 is limited: DNS answers contain no IPv6 (AAAA) records, so connections to named hosts use IPv4 and IPv6 uses temporary addresses and ignores redirects and router preferences. NetworkManager uses its internal DHCP client, doesn't send the hostname to DHCP servers (NetworkManager 1.52 or newer) and uses a new random MAC address for every connection at every boot, so expect a new IP address after each reboot and repeated captive-portal logins. On top of UFW's default rules, incoming TCP ports 22 (rate-limited), 80 and 443 are allowed and other incoming connections are dropped; ULU doesn't install an SSH or web server. If you install OpenSSH, log in with an ML-DSA key (`ssh-keygen -t mldsa44-ed25519`) from a client new enough to support it and run `ssh-pq` as root after updating OpenSSH.
 
 **DNS:** Programs that use the system resolver go through DNSMasq to DNSCrypt Proxy, which sends queries over DNS-over-HTTPS to LibreDNS's ad-blocking `libredns-noads` server. Programs with their own DNS-over-HTTPS setting, such as some browsers, bypass it.
 

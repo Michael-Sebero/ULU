@@ -1261,6 +1261,9 @@ fi
 # Stop here unless every file above was replaced and verified
 check_ulu_install
 
+# Post-quantum SSH settings for the installed OpenSSH version
+/bin/ssh-pq || echo "Warning: ssh-pq failed, SSH settings may not match this OpenSSH version." >&2
+
 # fail2ban reads the journal on systemd; other inits use the log files set in paths-overrides.local
 [ "$INIT_SYSTEM" = "systemd" ] && rm -f /etc/fail2ban/paths-overrides.local
 
@@ -1963,6 +1966,9 @@ fi
 # Stop here unless every file above was replaced and verified
 check_ulu_install
 
+# Post-quantum SSH settings for the installed OpenSSH version
+/bin/ssh-pq || echo "Warning: ssh-pq failed, SSH settings may not match this OpenSSH version." >&2
+
 ### LAST COMMANDS ###
 
 # ADD SERVICES
@@ -2338,6 +2344,9 @@ fi
 
 # Stop here unless every file above was replaced and verified
 check_ulu_install
+
+# Post-quantum SSH settings for the installed OpenSSH version
+/bin/ssh-pq || echo "Warning: ssh-pq failed, SSH settings may not match this OpenSSH version." >&2
 
 # fail2ban reads the journal on systemd; paths-overrides.local is only for other inits
 rm -f /etc/fail2ban/paths-overrides.local
