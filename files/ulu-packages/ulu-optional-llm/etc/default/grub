@@ -22,3 +22,8 @@ GRUB_GFXPAYLOAD_LINUX=keep
 if [ -r /etc/default/grub.local ]; then
     . /etc/default/grub.local
 fi
+
+# CRT login console mode (video=1024x768@60), written by crt-setup from optional
+if [ -r /etc/default/grub.crt ]; then
+    . /etc/default/grub.crt
+fi

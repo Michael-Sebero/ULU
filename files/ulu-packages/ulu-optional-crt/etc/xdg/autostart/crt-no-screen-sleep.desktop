@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CRT Disable Screen Sleep
+Comment=Keeps the CRT from blanking or entering DPMS standby
+Exec=sh -c "xset s off; xset -dpms; xset s noblank"
+OnlyShowIn=XFCE;
+StartupNotify=false
+Terminal=false
+Hidden=false

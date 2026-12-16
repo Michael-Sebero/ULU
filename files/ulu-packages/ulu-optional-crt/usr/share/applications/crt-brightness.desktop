@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CRT Brightness
+Comment=Brightness slider for the CRT (100 = native)
+Exec=/bin/crt-brightness
+Icon=display-brightness
+Categories=Settings;HardwareSettings;
+OnlyShowIn=XFCE;
+StartupNotify=false
+Terminal=false

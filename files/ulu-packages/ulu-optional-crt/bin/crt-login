@@ -1,0 +1,514 @@
+#!/bin/bash
+# CRT terminal login, run by agetty on tty1 in place of LightDM:
+#   agetty -n -l /bin/crt-login --noclear tty1 38400 linux
+#
+# Username is remembered from the last login, so only the password is needed.
+# Settings holds the monitor profile (applied by crt-display when XFCE starts)
+# and the console text colour. The console itself always runs 1024x768 @ 60 Hz
+# (video= on the kernel command line), whatever profile is picked.
+#
+# The password is checked through PAM (service "login", same stack as a normal
+# console login, faillock included), then login -f opens the session and
+# /etc/profile.d/crt-startx.sh starts XFCE.
+
+# A bad key must never drop anyone to a root shell: ignore job-control signals
+trap '' INT QUIT TSTP
+
+CRT_LIB=/usr/lib/ulu-crt/crt-common.sh
+if [ ! -r "$CRT_LIB" ]; then
+    echo "crt-login: $CRT_LIB is missing, falling back to the standard login" >&2
+    exec login
+fi
+# shellcheck source=../usr/lib/ulu-crt/crt-common.sh
+. "$CRT_LIB"
+crt_load
+
+ESC=$'\e'
+HOST=$(cat /etc/hostname 2>/dev/null || uname -n)
+MESSAGE=""
+
+### SCREEN ###
+
+apply_color() {
+    local hex
+    hex=$(crt_color_hex)
+    # Linux console palette: 7 is the normal text colour, 15 its bold version
+    printf '%s]P7%s%s]PF%s' "$ESC" "$hex" "$ESC" "$hex"
+}
+
+term_size() {
+    local size
+    size=$(stty size 2>/dev/null) || size="48 128"
+    ROWS=${size% *}
+    COLS=${size#* }
+    TOP=$(( ROWS / 3 ))
+    LEFT=$(( COLS / 2 - 20 ))
+    [ "$LEFT" -lt 2 ] && LEFT=2
+    [ "$TOP" -lt 2 ] && TOP=2
+}
+
+clear_screen() {
+    printf '%s[0m%s[H%s[2J' "$ESC" "$ESC" "$ESC"
+}
+
+# Row r (0 = first line under the title), column offset c
+goto() {
+    printf '%s[%d;%dH' "$ESC" $(( TOP + $1 )) $(( LEFT + ${2:-0} ))
+}
+
+cursor_on()  { printf '%s[?25h' "$ESC"; }
+cursor_off() { printf '%s[?25l' "$ESC"; }
+
+header() {
+    term_size
+    clear_screen
+    goto -3; printf '%s[1m%s%s[0m' "$ESC" "$HOST" "$ESC"
+    if [ -n "$1" ]; then
+        goto -2; printf '%s' "$1"
+    fi
+}
+
+show_message() {
+    [ -n "$MESSAGE" ] || return 0
+    goto "$1"; printf '%s[1m%s%s[0m' "$ESC" "$MESSAGE" "$ESC"
+    MESSAGE=""
+}
+
+# One key into KEY: up, down, enter, back, bs, kill, tab, or the character typed
+read_key() {
+    local k rest
+    IFS= read -rsn1 -d '' k || { KEY=eof; return; }
+    case "$k" in
+        "$ESC")
+            IFS= read -rsn2 -t 0.05 rest
+            case "$rest" in
+                "[A") KEY=up ;;
+                "[B") KEY=down ;;
+                "")   KEY=back ;;
+                *)    KEY=none ;;
+            esac
+            # Drain the rest of longer sequences (Home, Del, F-keys...)
+            while IFS= read -rsn1 -t 0.01 rest; do :; done
+            ;;
+        $'\n'|$'\r') KEY=enter ;;
+        $'\x7f'|$'\b') KEY=bs ;;
+        $'\x15') KEY=kill ;;
+        $'\t') KEY=tab ;;
+        *)
+            if [[ "$k" == [[:print:]] ]]; then
+                KEY="char"; CHAR="$k"
+            else
+                KEY=none
+            fi
+            ;;
+    esac
+}
+
+# menu TITLE ITEM... : arrow keys / number keys, Enter picks, Esc = last item (Back).
+# The pick (0-based) goes into CHOICE. MENU_SEL keeps the highlighted row.
+menu() {
+    local title="$1" i n
+    shift
+    local items=("$@")
+    n=${#items[@]}
+    [ "${MENU_SEL:-0}" -ge "$n" ] && MENU_SEL=0
+    cursor_off
+    while true; do
+        header "$title"
+        for i in "${!items[@]}"; do
+            goto $(( i + (i == n - 1 ? 1 : 0) ))
+            if [ "$i" -eq "$MENU_SEL" ]; then
+                printf '%s[7m %s %s[0m' "$ESC" "${items[$i]}" "$ESC"
+            else
+                printf ' %s ' "${items[$i]}"
+            fi
+        done
+        show_message $(( n + 2 ))
+        read_key
+        case "$KEY" in
+            up)   MENU_SEL=$(( (MENU_SEL + n - 1) % n )) ;;
+            down|tab) MENU_SEL=$(( (MENU_SEL + 1) % n )) ;;
+            enter) CHOICE=$MENU_SEL; return ;;
+            back|eof) CHOICE=$(( n - 1 )); return ;;
+            char)
+                if [[ "$CHAR" =~ ^[1-9]$ ]] && [ "$CHAR" -le "$n" ]; then
+                    MENU_SEL=$(( CHAR - 1 ))
+                fi
+                ;;
+        esac
+    done
+}
+
+# Line editor on row r: edit_line ROW LABEL INITIAL -> REPLY. Esc keeps INITIAL.
+edit_line() {
+    local row="$1" label="$2" value="$3" initial="$3"
+    cursor_on
+    while true; do
+        goto "$row"; printf '%s[K %s %s' "$ESC" "$label" "$value"
+        read_key
+        case "$KEY" in
+            enter) break ;;
+            back|eof) value="$initial"; break ;;
+            bs)   value="${value%?}" ;;
+            kill) value="" ;;
+            char) [ "${#value}" -lt 32 ] && value+="$CHAR" ;;
+        esac
+    done
+    cursor_off
+    REPLY="$value"
+}
+
+### SETTINGS: PROFILE MENU ###
+
+active_mark() {
+    # "  (active: Recommended)" next to the profile in use
+    if [ "$CRT_MONITOR" = "$1" ]; then
+        if [ "$1" = custom ]; then
+            printf '   (active)'
+        else
+            printf '   (active: %s)' "$(crt_setting_label "$CRT_SETTING")"
+        fi
+    fi
+}
+
+setting_menu() {
+    local monitor="$1" label s line items=() settings=(max recommended lowest)
+    label=$(crt_monitor_label "$monitor")
+    for s in "${settings[@]}"; do
+        line=$(crt_preset "$monitor" "$s")
+        items+=("$(printf '%-12s %s' "$(crt_setting_label "$s")" "${line%%|*}")")
+    done
+    items+=("Back")
+    MENU_SEL=1
+    [ "$CRT_MONITOR" = "$monitor" ] && case "$CRT_SETTING" in max) MENU_SEL=0 ;; lowest) MENU_SEL=2 ;; esac
+
+    local limits
+    limits=$(crt_limits "$monitor")
+    MESSAGE="${limits%%|*} kHz horizontal, $(cut -d'|' -f2 <<< "$limits") Hz vertical"
+    menu "Profile Menu > $label" "${items[@]}"
+    [ "$CHOICE" -ge 3 ] && return
+
+    CRT_MONITOR="$monitor"
+    CRT_SETTING="${settings[$CHOICE]}"
+    if crt_save; then
+        MESSAGE="$label $(crt_setting_label "$CRT_SETTING") saved: applied when you log in"
+    else
+        MESSAGE="Could not save the profile"
+    fi
+}
+
+polarity_label() {
+    case "$1" in
+        +h+v) echo "+H +V" ;;
+        -h-v) echo "-H -V" ;;
+        +h-v) echo "+H -V" ;;
+        -h+v) echo "-H +V" ;;
+        *)    echo "Auto (GTF: -H +V)" ;;
+    esac
+}
+
+sync_label() {
+    case "$1" in
+        composite) echo "Composite" ;;
+        sog)       echo "Sync on Green (set by the adapter)" ;;
+        *)         echo "Separate H/V" ;;
+    esac
+}
+
+custom_menu() {
+    local fields=(Resolution "Refresh Rate" "Horizontal Sync" "Vertical Refresh Rate"
+                  "Maximum Pixel Clock" "Aspect Ratio" "Preferred Sync" "Sync Polarity")
+    local hints=("e.g. 1280x1024" "Hz, e.g. 72" "kHz, e.g. 30-86" "Hz, e.g. 48-120"
+                 "MHz, e.g. 135" "e.g. 4:3" "" "")
+    local items i value saved_monitor="$CRT_MONITOR"
+    MENU_SEL=0
+
+    while true; do
+        items=(
+            "Resolution:            ${CRT_CUSTOM_RESOLUTION:--}"
+            "Refresh Rate:          ${CRT_CUSTOM_REFRESH:+$CRT_CUSTOM_REFRESH Hz}"
+            "Horizontal Sync:       ${CRT_CUSTOM_HSYNC:+$CRT_CUSTOM_HSYNC kHz}"
+            "Vertical Refresh Rate: ${CRT_CUSTOM_VREFRESH:+$CRT_CUSTOM_VREFRESH Hz}"
+            "Maximum Pixel Clock:   ${CRT_CUSTOM_PIXCLOCK:+$CRT_CUSTOM_PIXCLOCK MHz}"
+            "Aspect Ratio:          ${CRT_CUSTOM_ASPECT}"
+            "Preferred Sync:        $(sync_label "$CRT_CUSTOM_SYNC")"
+            "Sync Polarity:         $(polarity_label "$CRT_CUSTOM_POLARITY")"
+            "Back"
+        )
+        if [ -z "$MESSAGE" ]; then
+            if crt_mode_custom_preview; then
+                MESSAGE="Mode: $PREVIEW"
+            else
+                MESSAGE="$PREVIEW"
+            fi
+        fi
+        menu "Profile Menu > Custom" "${items[@]}"
+        i=$CHOICE
+        [ "$i" -ge 8 ] && break
+
+        case "$i" in
+            6)  # Cycle through the sync types
+                case "$CRT_CUSTOM_SYNC" in
+                    separate) CRT_CUSTOM_SYNC=composite ;;
+                    composite) CRT_CUSTOM_SYNC=sog ;;
+                    *) CRT_CUSTOM_SYNC=separate ;;
+                esac
+                ;;
+            7)
+                case "$CRT_CUSTOM_POLARITY" in
+                    auto) CRT_CUSTOM_POLARITY=+h+v ;;
+                    +h+v) CRT_CUSTOM_POLARITY=-h-v ;;
+                    -h-v) CRT_CUSTOM_POLARITY=+h-v ;;
+                    +h-v) CRT_CUSTOM_POLARITY=-h+v ;;
+                    *)    CRT_CUSTOM_POLARITY=auto ;;
+                esac
+                ;;
+            *)
+                goto 11; printf '%s[K %s' "$ESC" "${hints[$i]}   (Enter to keep, empty to clear)"
+                case "$i" in
+                    0) value="$CRT_CUSTOM_RESOLUTION" ;;
+                    1) value="$CRT_CUSTOM_REFRESH" ;;
+                    2) value="$CRT_CUSTOM_HSYNC" ;;
+                    3) value="$CRT_CUSTOM_VREFRESH" ;;
+                    4) value="$CRT_CUSTOM_PIXCLOCK" ;;
+                    5) value="$CRT_CUSTOM_ASPECT" ;;
+                esac
+                edit_line "$i" "${fields[$i]}:" "$value"
+                value="${REPLY// /}"
+                value="${value,,}"
+                if [ -n "$value" ] && ! case "$i" in
+                        0) crt_valid_resolution "$value" ;;
+                        1|4) crt_valid_number "$value" ;;
+                        2|3) crt_valid_range "$value" ;;
+                        5) crt_valid_aspect "$value" ;;
+                    esac; then
+                    MESSAGE="Not a valid ${fields[$i]}: ${hints[$i]}"
+                    continue
+                fi
+                case "$i" in
+                    0) CRT_CUSTOM_RESOLUTION="$value" ;;
+                    1) CRT_CUSTOM_REFRESH="$value" ;;
+                    2) CRT_CUSTOM_HSYNC="$value" ;;
+                    3) CRT_CUSTOM_VREFRESH="$value" ;;
+                    4) CRT_CUSTOM_PIXCLOCK="$value" ;;
+                    5) CRT_CUSTOM_ASPECT="$value" ;;
+                esac
+                ;;
+        esac
+        crt_save || MESSAGE="Could not save the custom profile"
+    done
+
+    # Leaving Custom makes it the active profile, but only when its mode is usable
+    if crt_mode_custom_preview; then
+        CRT_MONITOR=custom
+        crt_save && MESSAGE="Custom saved: $PREVIEW, applied when you log in"
+    else
+        CRT_MONITOR="$saved_monitor"
+        crt_save
+        MESSAGE="Custom not used: $PREVIEW"
+    fi
+}
+
+# Mode the custom fields give, into PREVIEW (or why there is none)
+crt_mode_custom_preview() {
+    local monitor="$CRT_MONITOR"
+    CRT_MONITOR=custom
+    if crt_mode; then
+        PREVIEW="$CRT_MODE_DESC"
+        CRT_MONITOR="$monitor"
+        return 0
+    fi
+    PREVIEW="$CRT_ERROR"
+    CRT_MONITOR="$monitor"
+    return 1
+}
+
+profile_menu() {
+    local monitors=(hp-a4032a sony-hmd-a400 custom) items m
+    MENU_SEL=0
+    while true; do
+        items=()
+        for m in "${monitors[@]}"; do
+            items+=("$(printf '%-16s%s' "$(crt_monitor_label "$m")" "$(active_mark "$m")")")
+        done
+        items+=("Back")
+        menu "Settings > Profile Menu" "${items[@]}"
+        case "$CHOICE" in
+            0|1) setting_menu "${monitors[$CHOICE]}"; MENU_SEL=$CHOICE ;;
+            2) custom_menu; MENU_SEL=2 ;;
+            *) return ;;
+        esac
+    done
+}
+
+### SETTINGS: CUSTOMIZATION ###
+
+customization_menu() {
+    local colors=(white amber green custom) items c i
+    MENU_SEL=0
+    for i in "${!colors[@]}"; do
+        [ "${colors[$i]}" = "$CRT_COLOR" ] && MENU_SEL=$i
+    done
+    while true; do
+        items=()
+        for c in white amber green; do
+            items+=("$(printf '%-24s' "${c^}")$([ "$CRT_COLOR" = "$c" ] && printf '(selected)')")
+        done
+        items+=("$(printf '%-24s' "Custom: ${CRT_COLOR_HEX:+#$CRT_COLOR_HEX}")$([ "$CRT_COLOR" = custom ] && printf '(selected)')")
+        items+=("Back")
+        menu "Settings > Customization" "${items[@]}"
+        case "$CHOICE" in
+            0|1|2) CRT_COLOR="${colors[$CHOICE]}" ;;
+            3)
+                goto 6; printf '%s[K Hex colour, e.g. FFB000' "$ESC"
+                edit_line 3 "Custom: #" "$CRT_COLOR_HEX"
+                REPLY="${REPLY#\#}"
+                if crt_valid_hex "$REPLY"; then
+                    CRT_COLOR_HEX="${REPLY^^}"
+                    CRT_COLOR=custom
+                else
+                    MESSAGE="Not a hex colour: use six digits 0-9 / A-F, e.g. FFB000"
+                    continue
+                fi
+                ;;
+            *) return ;;
+        esac
+        apply_color
+        crt_save || MESSAGE="Could not save the colour"
+    done
+}
+
+settings_menu() {
+    MENU_SEL=0
+    while true; do
+        menu "Settings" "Profile Menu" "Customization" "Back"
+        case "$CHOICE" in
+            0) profile_menu; MENU_SEL=0 ;;
+            1) customization_menu; MENU_SEL=1 ;;
+            *) return ;;
+        esac
+    done
+}
+
+### LOGIN ###
+
+# 0 = password correct, 1 = wrong, 2 = PAM checker unavailable
+check_password() {
+    printf '%s' "$2" | python3 -I -c '
+import sys
+try:
+    import pam
+except ImportError:
+    sys.exit(2)
+user = sys.argv[1]
+password = sys.stdin.read()
+sys.exit(0 if pam.pam().authenticate(user, password, service="login") else 1)
+' "$1" 2>/dev/null
+    case $? in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+start_session() {
+    local user="$1"
+    if [ "$user" != "$CRT_USERNAME" ]; then
+        CRT_USERNAME="$user"
+        crt_save
+    fi
+    clear_screen
+    cursor_on
+    exec login -f "$user"
+}
+
+login_screen() {
+    local user="$CRT_USERNAME" pass="" sel=0 rc
+    [ -n "$user" ] && sel=1
+
+    while true; do
+        header ""
+        goto 0
+        [ "$sel" -eq 0 ] && printf '%s[1m' "$ESC"
+        printf 'Username: %s[0m%s' "$ESC" "$user"
+        goto 1
+        [ "$sel" -eq 1 ] && printf '%s[1m' "$ESC"
+        printf 'Password: %s[0m' "$ESC"
+        goto 3
+        if [ "$sel" -eq 2 ]; then
+            printf '%s[7m Settings %s[0m' "$ESC" "$ESC"
+        else
+            printf ' Settings '
+        fi
+        show_message 5
+
+        # Cursor sits in the active field; hidden on Settings
+        case "$sel" in
+            0) cursor_on; goto 0 $(( 10 + ${#user} )) ;;
+            1) cursor_on; goto 1 10 ;;
+            2) cursor_off ;;
+        esac
+
+        read_key
+        case "$KEY" in
+            up)       sel=$(( (sel + 2) % 3 )) ;;
+            down|tab) sel=$(( (sel + 1) % 3 )) ;;
+            bs)
+                case "$sel" in
+                    0) user="${user%?}" ;;
+                    1) pass="${pass%?}" ;;
+                esac
+                ;;
+            kill)
+                case "$sel" in
+                    0) user="" ;;
+                    1) pass="" ;;
+                esac
+                ;;
+            char)
+                case "$sel" in
+                    0) [ "${#user}" -lt 32 ] && user+="$CHAR" ;;
+                    1) [ "${#pass}" -lt 512 ] && pass+="$CHAR" ;;
+                esac
+                ;;
+            enter)
+                case "$sel" in
+                    0) sel=1 ;;
+                    2)
+                        settings_menu
+                        cursor_on
+                        ;;
+                    1)
+                        if ! crt_valid_username "$user"; then
+                            MESSAGE="Enter a username"
+                            sel=0
+                            continue
+                        fi
+                        cursor_off
+                        goto 5; printf 'Checking...'
+                        check_password "$user" "$pass"
+                        rc=$?
+                        pass=""
+                        case "$rc" in
+                            0) start_session "$user" ;;
+                            2)
+                                # No python-pam: let login ask for the password itself
+                                clear_screen
+                                cursor_on
+                                exec login -- "$user"
+                                ;;
+                            *)
+                                sleep 2
+                                MESSAGE="Login incorrect"
+                                ;;
+                        esac
+                        ;;
+                esac
+                ;;
+            eof) exit 0 ;;
+        esac
+    done
+}
+
+apply_color
+login_screen

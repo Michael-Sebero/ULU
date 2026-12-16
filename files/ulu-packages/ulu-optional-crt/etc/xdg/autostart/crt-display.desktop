@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CRT Display Profile
+Comment=Applies the CRT profile from the login menu, then the saved brightness
+Exec=/bin/crt-display
+OnlyShowIn=XFCE;
+StartupNotify=false
+Terminal=false
+Hidden=false

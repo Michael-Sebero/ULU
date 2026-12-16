@@ -1,0 +1,75 @@
+#!/bin/bash
+# Apply the CRT profile picked in the login menu (Settings > Profile Menu)
+# to the X display. Run at XFCE login from /etc/xdg/autostart/crt-display.desktop.
+#
+# Usage:
+#   crt-display            apply the saved profile, then the saved brightness
+#   crt-display --show     print the profile and the modeline, change nothing
+
+CRT_LIB=/usr/lib/ulu-crt/crt-common.sh
+# shellcheck source=../usr/lib/ulu-crt/crt-common.sh
+. "$CRT_LIB" || exit 1
+crt_load
+
+command -v xrandr >/dev/null || { echo "crt-display: xrandr is not installed." >&2; exit 1; }
+
+if ! crt_mode; then
+    echo "crt-display: custom profile not applied: $CRT_ERROR" >&2
+    command -v notify-send >/dev/null && notify-send "CRT profile not applied" "$CRT_ERROR"
+    exit 1
+fi
+
+output="$CRT_OUTPUT"
+[ -n "$output" ] || output=$(xrandr --query | awk '$2 == "connected" { print $1; exit }')
+if [ -z "$output" ]; then
+    echo "crt-display: no connected output found." >&2
+    exit 1
+fi
+
+profile="$(crt_monitor_label "$CRT_MONITOR")"
+[ "$CRT_MONITOR" != custom ] && profile="$profile $(crt_setting_label "$CRT_SETTING")"
+
+if [ "$1" = "--show" ]; then
+    echo "Profile:  $profile"
+    echo "Output:   $output"
+    echo "Mode:     $CRT_MODE_DESC"
+    echo "Modeline: \"$CRT_MODE_NAME\" $CRT_MODE_TIMINGS $CRT_MODE_FLAGS"
+    exit 0
+fi
+
+# xfsettingsd reapplies XFCE's saved display layout when the session starts and
+# would undo the mode: let it settle, stop it, set the mode, then bring it back
+# (it also owns the GTK theme and fonts, so it has to keep running).
+sleep 1
+restart_xfsettingsd=false
+if pkill -x -u "$(id -u)" xfsettingsd; then
+    restart_xfsettingsd=true
+    sleep 0.5
+fi
+
+# shellcheck disable=SC2086 # timings and flags are word lists
+xrandr --newmode "$CRT_MODE_NAME" $CRT_MODE_TIMINGS $CRT_MODE_FLAGS 2>/dev/null || true
+xrandr --addmode "$output" "$CRT_MODE_NAME" 2>/dev/null || true
+if xrandr --output "$output" --mode "$CRT_MODE_NAME"; then
+    echo "crt-display: $output set to $CRT_MODE_DESC ($profile)"
+    status=0
+else
+    echo "crt-display: $output rejected $CRT_MODE_DESC ($profile)" >&2
+    status=1
+fi
+
+if $restart_xfsettingsd; then
+    xfsettingsd --daemon >/dev/null 2>&1 || true
+    # If it put its own layout back, set the profile's mode again
+    sleep 2
+    current=$(xrandr --query --verbose | awk -v o="$output" '$1 == o { found = 1; next } found && /^[^ \t]/ { exit } found && /\*current/ { print $1; exit }')
+    case "$current" in
+        *"$CRT_MODE_NAME"*) ;;
+        *) xrandr --output "$output" --mode "$CRT_MODE_NAME" || status=1 ;;
+    esac
+fi
+
+# Brightness is a gamma ramp on the output: set it after the mode
+command -v crt-brightness >/dev/null && crt-brightness --apply "$output"
+
+exit "$status"

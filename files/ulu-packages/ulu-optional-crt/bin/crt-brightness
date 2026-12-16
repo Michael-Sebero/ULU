@@ -1,0 +1,77 @@
+#!/bin/bash
+# CRT brightness slider for XFCE
+# Requires: xrandr and yad
+#
+# Usage:
+#   crt-brightness                 interactive slider
+#   crt-brightness --apply [OUT]   reapply the saved value and exit, no GUI
+#                                  (crt-display runs this at every XFCE login)
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/crt-brightness"
+CONFIG_FILE="$CONFIG_DIR/brightness"
+
+command -v xrandr >/dev/null || { echo "Error: xrandr is not installed."; exit 1; }
+
+# --apply never touches the GUI, so it doesn't need yad.
+if [ "$1" != "--apply" ]; then
+    command -v yad >/dev/null || {
+        echo "Error: yad is not installed."
+        echo "Install it with: doas pacman -S yad"
+        exit 1
+    }
+fi
+
+# The output: given by crt-display, else the one saved in /etc/crt/crt.conf,
+# else the first connected one
+OUTPUT="${2:-}"
+if [ -z "$OUTPUT" ] && [ -r /etc/crt/crt.conf ]; then
+    OUTPUT=$(sed -n 's/^OUTPUT=\([A-Za-z0-9._-]*\)$/\1/p' /etc/crt/crt.conf)
+fi
+[ -n "$OUTPUT" ] || OUTPUT=$(xrandr --query | awk '$2 == "connected" { print $1; exit }')
+[ -n "$OUTPUT" ] || { echo "Error: no connected output found."; exit 1; }
+
+# Load the last value the slider saved (0-200, 100 = native). Falls back
+# to 100 on first run, or if the file doesn't hold a plain 0-200 integer.
+saved_value=100
+if [ -r "$CONFIG_FILE" ]; then
+    file_value=$(cat "$CONFIG_FILE")
+    if [[ "$file_value" =~ ^[0-9]+$ ]] && [ "$file_value" -le 200 ]; then
+        saved_value="$file_value"
+    fi
+fi
+
+# xrandr --brightness is a gamma-ramp multiplier: 1.0 = native signal, not
+# "max", and it can't lift black level either (ramp still maps 0->0).
+# Values >1.0 give real headroom above native but will clip highlights.
+#
+# It's also per-X-session state that nothing re-applies on its own after
+# a reboot or fresh login -- that's what --apply is for below.
+brightness=$(awk "BEGIN {printf \"%.2f\", $saved_value / 100}")
+xrandr --output "$OUTPUT" --brightness "$brightness"
+
+if [ "$1" = "--apply" ]; then
+    exit 0
+fi
+
+mkdir -p "$CONFIG_DIR"
+
+# GtkScale only emits on interaction, not on load, so the slider's shown
+# value and the real gamma ramp only agree if both come from the same
+# source. saved_value is that source for --value here and the xrandr
+# call above.
+yad --scale \
+    --title="CRT Brightness" \
+    --text="Brightness (100 = native, >100 = overdrive)" \
+    --value="$saved_value" \
+    --min-value=0 \
+    --max-value=200 \
+    --step=1 \
+    --print-partial \
+    --width=350 \
+    --no-buttons |
+while IFS= read -r value; do
+    # 0-200 -> 0.0-2.0; 100 (native/unity) is now the midpoint, not the ceiling.
+    brightness=$(awk "BEGIN {printf \"%.2f\", $value / 100}")
+    xrandr --output "$OUTPUT" --brightness "$brightness"
+    printf '%s\n' "$value" > "$CONFIG_FILE"
+done

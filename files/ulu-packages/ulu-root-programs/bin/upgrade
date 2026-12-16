@@ -224,6 +224,11 @@ case "$SAVED_PROFILE" in
     *) echo "Warning: unknown saved profile optional-$SAVED_PROFILE in /ulu, skipping it." >&2 ;;
 esac
 
+# CRT login from optional: its scripts are updated alongside the rest
+if [ -e /etc/crt/enabled ]; then
+    install_ulu_package ulu-optional-crt
+fi
+
 # Every file must be replaced and verified before going any further
 if [ "${#FAILED_FILES[@]}" -gt 0 ]; then
     echo -e "\e[1mThe following files could NOT be replaced:\e[0m" >&2
@@ -258,6 +263,11 @@ fi
 if ! reset-permissions; then
     echo "Failed to set permissions for /etc directory"
     exit 1
+fi
+
+# CRT login: a package update may have put the stock tty1 getty or LightDM back
+if [ -e /etc/crt/enabled ] && command -v crt-setup >/dev/null 2>&1; then
+    crt-setup refresh || echo "Warning: crt-setup refresh failed, tty1 may show the stock login." >&2
 fi
 
 # Run hardening script (result ignored so the restart always happens)

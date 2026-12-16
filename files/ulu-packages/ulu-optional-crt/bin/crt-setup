@@ -1,0 +1,283 @@
+#!/bin/bash
+# Switch the machine between LightDM and the CRT terminal login (crt-login on tty1).
+#
+#   crt-setup enable    disable LightDM, run crt-login on tty1, console at 1024x768 @ 60 Hz
+#   crt-setup disable   put the stock tty1 getty and LightDM back
+#   crt-setup refresh   redo the tty1 service only if the CRT login is enabled (upgrade runs this)
+#   crt-setup permissions  make the files the user's session reads world-readable
+#
+# The tty1 service is replaced whole rather than edited, so the same approach
+# works on OpenRC, runit, dinit, s6 and systemd. Every file it replaces is
+# copied to /etc/crt/orig first, and "disable" puts those copies back.
+
+if [ "$(id -u)" -ne 0 ]; then
+    if command -v doas >/dev/null 2>&1; then
+        exec doas "$0" "$@"
+    fi
+    exec sudo "$0" "$@"
+fi
+
+CRT_DIR=/etc/crt
+ENABLED="$CRT_DIR/enabled"
+ORIG="$CRT_DIR/orig"
+GRUB_CRT=/etc/default/grub.crt
+AGETTY=$(command -v agetty || echo /sbin/agetty)
+AGETTY_ARGS="-n -l /bin/crt-login --noclear"
+
+. /usr/lib/ulu-crt/crt-common.sh || exit 1
+
+detect_init_system() {
+    if [ -d /run/systemd/system ]; then
+        echo systemd
+        return
+    fi
+    case "$(ps -p 1 -o comm=)" in
+        s6-svscan) echo s6 ;;
+        runit|runit-init) echo runit ;;
+        dinit) echo dinit ;;
+        init|openrc-init) echo openrc ;;
+        *) echo unknown ;;
+    esac
+}
+INIT_SYSTEM=$(detect_init_system)
+
+# Keep the first copy of a file (or symlink) we are about to replace
+backup() {
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+    [ -e "$ORIG$1" ] || [ -L "$ORIG$1" ] && return 0
+    mkdir -p "$(dirname "$ORIG$1")"
+    cp -P --preserve=all "$1" "$ORIG$1"
+}
+
+restore() {
+    if [ -e "$ORIG$1" ] || [ -L "$ORIG$1" ]; then
+        rm -f "$1"
+        mv -f "$ORIG$1" "$1"
+    fi
+}
+
+# Replace a file that may be a symlink to a shared template: never write through it
+write_file() {
+    local path="$1" mode="$2"
+    backup "$path"
+    rm -f "$path"
+    mkdir -p "$(dirname "$path")"
+    cat > "$path"
+    chmod "$mode" "$path"
+}
+
+### DISPLAY MANAGER ###
+
+lightdm_off() {
+    case "$INIT_SYSTEM" in
+        systemd) systemctl disable lightdm >/dev/null 2>&1 || true ;;
+        openrc)
+            for dm in lightdm xdm display-manager; do
+                rc-update del "$dm" default >/dev/null 2>&1 || true
+            done
+            ;;
+        runit)
+            unlink /run/runit/service/lightdm 2>/dev/null || true
+            unlink /etc/runit/runsvdir/default/lightdm 2>/dev/null || true
+            ;;
+        dinit)
+            dinitctl disable lightdm >/dev/null 2>&1 || true
+            unlink /etc/dinit.d/boot.d/lightdm 2>/dev/null || true
+            ;;
+        s6)
+            if command -v s6-service >/dev/null 2>&1; then
+                s6-service delete default lightdm-srv >/dev/null 2>&1 || true
+            fi
+            rm -f /etc/s6/adminsv/default/contents.d/lightdm-srv /etc/s6/adminsv/default/contents.d/lightdm
+            ;;
+    esac
+}
+
+lightdm_on() {
+    case "$INIT_SYSTEM" in
+        systemd) systemctl enable lightdm >/dev/null 2>&1 || true ;;
+        openrc) rc-update add lightdm default >/dev/null 2>&1 || true ;;
+        runit)
+            [ -d /etc/runit/sv/lightdm ] && ln -sfn /etc/runit/sv/lightdm /etc/runit/runsvdir/default/lightdm
+            ;;
+        dinit)
+            if ! dinitctl enable lightdm >/dev/null 2>&1; then
+                mkdir -p /etc/dinit.d/boot.d
+                [ -e /etc/dinit.d/lightdm ] && ln -sfn /etc/dinit.d/lightdm /etc/dinit.d/boot.d/lightdm
+            fi
+            ;;
+        s6)
+            if ! { command -v s6-service >/dev/null 2>&1 && s6-service add default lightdm-srv >/dev/null 2>&1; }; then
+                mkdir -p /etc/s6/adminsv/default/contents.d
+                touch /etc/s6/adminsv/default/contents.d/lightdm-srv
+            fi
+            ;;
+    esac
+}
+
+### TTY1 SERVICE ###
+
+tty1_crt() {
+    case "$INIT_SYSTEM" in
+        systemd)
+            write_file /etc/systemd/system/getty@tty1.service.d/crt-login.conf 644 <<EOF
+[Service]
+ExecStart=
+ExecStart=-$AGETTY $AGETTY_ARGS %I \$TERM
+EOF
+            systemctl daemon-reload
+            systemctl enable getty@tty1 >/dev/null 2>&1 || true
+            ;;
+        openrc)
+            backup /etc/conf.d/agetty.tty1
+            [ -e /etc/init.d/agetty.tty1 ] || ln -s agetty /etc/init.d/agetty.tty1
+            {
+                [ -f "$ORIG/etc/conf.d/agetty.tty1" ] && grep -v '^[[:space:]]*agetty_options=' "$ORIG/etc/conf.d/agetty.tty1"
+                echo "# crt-login (crt-setup enable)"
+                echo "agetty_options=\"$AGETTY_ARGS\""
+            } > /etc/conf.d/agetty.tty1.new
+            rm -f /etc/conf.d/agetty.tty1
+            mv -f /etc/conf.d/agetty.tty1.new /etc/conf.d/agetty.tty1
+            chmod 644 /etc/conf.d/agetty.tty1
+            rc-update add agetty.tty1 default >/dev/null 2>&1 || true
+            ;;
+        runit)
+            # agetty-tty1 can share its directory with the other ttys: add a
+            # service of our own and take the stock one off tty1
+            write_file /etc/runit/sv/crt-login/run 755 <<EOF
+#!/bin/sh
+exec setsid $AGETTY $AGETTY_ARGS tty1 38400 linux
+EOF
+            backup /etc/runit/runsvdir/default/agetty-tty1
+            unlink /etc/runit/runsvdir/default/agetty-tty1 2>/dev/null || true
+            ln -sfn /etc/runit/sv/crt-login /etc/runit/runsvdir/default/crt-login
+            ;;
+        dinit)
+            # Same service name, so whatever waits for getty@tty1 still finds it
+            write_file /etc/dinit.d/getty@tty1 644 <<EOF
+# crt-login on tty1 (crt-setup enable); the original is in $ORIG/etc/dinit.d
+type            = process
+command         = $AGETTY $AGETTY_ARGS tty1 38400 linux
+restart         = true
+smooth-recovery = true
+inittab-id      = 1
+inittab-line    = tty1
+EOF
+            ;;
+        s6)
+            write_file /etc/s6/sv/tty1/run 755 <<EOF
+#!/bin/sh
+# crt-login on tty1 (crt-setup enable); the original is in $ORIG/etc/s6/sv/tty1
+exec $AGETTY $AGETTY_ARGS tty1 38400 linux
+EOF
+            command -v s6-db-reload >/dev/null 2>&1 && s6-db-reload
+            ;;
+        *)
+            echo "crt-setup: unknown init system, cannot set up tty1." >&2
+            return 1
+            ;;
+    esac
+}
+
+tty1_stock() {
+    case "$INIT_SYSTEM" in
+        systemd)
+            rm -f /etc/systemd/system/getty@tty1.service.d/crt-login.conf
+            restore /etc/systemd/system/getty@tty1.service.d/crt-login.conf
+            rmdir /etc/systemd/system/getty@tty1.service.d 2>/dev/null
+            systemctl daemon-reload
+            ;;
+        openrc)
+            if [ -e "$ORIG/etc/conf.d/agetty.tty1" ]; then
+                restore /etc/conf.d/agetty.tty1
+            else
+                sed -i -e '/^# crt-login/d' -e '/^agetty_options=.*crt-login/d' /etc/conf.d/agetty.tty1 2>/dev/null
+            fi
+            ;;
+        runit)
+            unlink /etc/runit/runsvdir/default/crt-login 2>/dev/null || true
+            unlink /run/runit/service/crt-login 2>/dev/null || true
+            rm -rf /etc/runit/sv/crt-login "$ORIG/etc/runit/sv/crt-login"
+            restore /etc/runit/runsvdir/default/agetty-tty1
+            [ -e /etc/runit/runsvdir/default/agetty-tty1 ] || {
+                [ -d /etc/runit/sv/agetty-tty1 ] && ln -sfn /etc/runit/sv/agetty-tty1 /etc/runit/runsvdir/default/agetty-tty1
+            }
+            ;;
+        dinit) restore /etc/dinit.d/getty@tty1 ;;
+        s6)
+            restore /etc/s6/sv/tty1/run
+            command -v s6-db-reload >/dev/null 2>&1 && s6-db-reload
+            ;;
+    esac
+}
+
+### CONSOLE MODE ###
+
+# Sourced from /etc/default/grub, so ULU upgrades and profiles keep it
+console_mode_on() {
+    cat > "$GRUB_CRT" <<EOF
+# Written by crt-setup: the CRT login console always runs $CRT_CONSOLE_MODE,
+# whatever profile XFCE uses. Remove with: crt-setup disable
+GRUB_CMDLINE_LINUX_DEFAULT="\$GRUB_CMDLINE_LINUX_DEFAULT video=$CRT_CONSOLE_MODE"
+EOF
+    chmod 644 "$GRUB_CRT"
+}
+
+### PERMISSIONS ###
+
+# ULU gives root a 027 umask, so the repo optional and upgrade clone is checked
+# out 640 and its files would land root-only. The login shell (profile.d hook)
+# and the XFCE session (autostart, crt-display) run as the user and must read them.
+fix_permissions() {
+    local f
+    for f in /etc/profile.d/crt-startx.sh \
+             /etc/xdg/autostart/crt-display.desktop \
+             /etc/xdg/autostart/crt-no-screen-sleep.desktop \
+             /usr/share/applications/crt-brightness.desktop \
+             /usr/lib/ulu-crt/crt-common.sh \
+             "$CRT_CONF" "$ENABLED" "$GRUB_CRT"; do
+        [ -f "$f" ] && chmod 644 "$f"
+    done
+    for f in /usr/lib/ulu-crt "$CRT_DIR"; do
+        [ -d "$f" ] && chmod 755 "$f"
+    done
+    for f in crt-login crt-display crt-brightness crt-setup crt-session; do
+        [ -f "/bin/$f" ] && chown root:root "/bin/$f" && chmod 755 "/bin/$f"
+    done
+    return 0
+}
+
+case "$1" in
+    enable)
+        install -d -m 755 "$CRT_DIR"
+        tty1_crt || exit 1
+        lightdm_off
+        console_mode_on
+        touch "$ENABLED"
+        fix_permissions
+        update-boot || echo "crt-setup: update-boot failed: the console mode applies after the next successful update-boot." >&2
+        echo "CRT login enabled on tty1 ($INIT_SYSTEM). It starts at the next boot; LightDM is disabled."
+        echo "If it ever fails, log in on tty2 (Ctrl+Alt+F2) and run: crt-setup disable"
+        ;;
+    disable)
+        tty1_stock
+        lightdm_on
+        rm -f "$GRUB_CRT" "$ENABLED"
+        update-boot || true
+        echo "CRT login disabled: LightDM and the stock tty1 login come back at the next boot."
+        echo "Settings are kept in $CRT_CONF for next time."
+        ;;
+    refresh)
+        [ -e "$ENABLED" ] || exit 0
+        tty1_crt && lightdm_off
+        console_mode_on
+        fix_permissions
+        ;;
+    permissions)
+        fix_permissions
+        ;;
+    *)
+        echo "Usage: crt-setup enable | disable | refresh | permissions" >&2
+        exit 2
+        ;;
+esac

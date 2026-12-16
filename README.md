@@ -177,6 +177,9 @@ The presets below can be chosen by running the `optional` command post-installat
 ### LLM
 **LLM workloads:** unlimited locked memory and memory overcommit, with CPU vulnerability mitigations and the Linux security modules turned off.
 
+### CRT
+**CRT monitors (XFCE only):** LightDM is replaced with a terminal login on tty1 that remembers the username, so only the password is needed. Its **Settings** entry holds a **Profile Menu** (HP A4032A or Sony HMD-A400 at Max, Recommended or Lowest, built from their manuals, or Custom timings) and **Customization** for the text colour (White, Amber, Green or any hex code); both are remembered. The login console always runs at 1024x768 @ 60 Hz and the chosen profile is applied when XFCE starts, along with the saved brightness from the `crt-brightness` slider. `crt-setup disable` brings LightDM back.
+
 ## Contact and Donations
 * [Email](mailto:michaelsebero@disroot.org)
 * [PayPal](https://www.paypal.com/donate/?cmd=_donations&business=YYGU9JWJEE2AG)

@@ -7,6 +7,10 @@
 ..................................................................................................................................................
  
  - The command [ optional ] installs optional packages and programs for ULU.
+
+ - With the CRT option from [ optional ], the tty1 login's Settings change the monitor profile and text colour. [ crt-brightness ] opens
+   the brightness slider, [ crt-display --show ] prints the active mode, and [ crt-setup disable ] brings LightDM back.
+   If XFCE doesn't start after logging in, the reason is shown on screen; [ crt-session --check ] lists what it needs.
  
  - Enter the command [ nmtui ] to connect to wifi.
 

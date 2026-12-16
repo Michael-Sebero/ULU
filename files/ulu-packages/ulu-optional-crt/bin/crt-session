@@ -1,0 +1,82 @@
+#!/bin/bash
+# Start XFCE for a login made through crt-login on tty1.
+# Run from /etc/profile.d/crt-startx.sh, as the user who logged in.
+#
+#   crt-session           start XFCE on this VT; on failure show why, then
+#                         return to the login menu
+#   crt-session --check   print what XFCE needs and whether it is there
+#
+# Output of the X session goes to ~/.local/share/xorg/crt-session.log, and
+# Xorg's own log is ~/.local/share/xorg/Xorg.<display>.log (rootless X).
+
+LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/xorg"
+LOG="$LOG_DIR/crt-session.log"
+
+this_tty=$(tty 2>/dev/null) || this_tty=""
+vt="${XDG_VTNR:-}"
+if [ -z "$vt" ] && [[ "$this_tty" =~ ^/dev/tty([0-9]+)$ ]]; then
+    vt="${BASH_REMATCH[1]}"
+fi
+
+missing=()
+for prog in startxfce4:xfce4-session xinit:xorg-xinit Xorg:xorg-server; do
+    command -v "${prog%%:*}" >/dev/null 2>&1 || missing+=("${prog#*:}")
+done
+
+if [ "$1" = "--check" ]; then
+    echo "tty:              ${this_tty:-none}"
+    echo "XDG_VTNR:         ${XDG_VTNR:-unset (using vt${vt:-?} from the tty)}"
+    echo "XDG_SESSION_ID:   ${XDG_SESSION_ID:-unset (no elogind/logind session)}"
+    echo "XDG_SESSION_TYPE: ${XDG_SESSION_TYPE:-unset}"
+    echo "XDG_RUNTIME_DIR:  ${XDG_RUNTIME_DIR:-unset}"
+    echo "DISPLAY:          ${DISPLAY:-unset}"
+    echo "CRT login:        $([ -e /etc/crt/enabled ] && echo enabled || echo disabled)"
+    if [ ${#missing[@]} -gt 0 ]; then
+        echo "Missing packages: ${missing[*]}"
+    else
+        echo "Packages:         startxfce4, xinit and Xorg found"
+    fi
+    echo "Session log:      $LOG"
+    exit 0
+fi
+
+fail() {
+    printf '\n\e[1mXFCE did not start.\e[0m\n\n%s\n' "$1"
+    if [ -s "$LOG" ]; then
+        printf '\nLast lines of %s:\n' "$LOG"
+        tail -n 15 "$LOG"
+    fi
+    local xlog
+    xlog=$(ls -t "$LOG_DIR"/Xorg.*.log 2>/dev/null | head -n 1)
+    if [ -n "$xlog" ] && grep -q '(EE)' "$xlog"; then
+        printf '\nErrors in %s:\n' "$xlog"
+        grep '(EE)' "$xlog" | tail -n 8
+    fi
+    printf '\nOther consoles still work: Ctrl+Alt+F2 for a text login.\n'
+    printf 'Press Enter to go back to the login menu. '
+    read -r _
+    exit 1
+}
+
+if [ ${#missing[@]} -gt 0 ]; then
+    fail "Missing packages: ${missing[*]}  (install them with: doas pacman -S ${missing[*]})"
+fi
+if [ -z "$vt" ]; then
+    fail "This login is not on a virtual console (tty: ${this_tty:-none})."
+fi
+
+mkdir -p "$LOG_DIR"
+
+# startxfce4 starts X on vt$XDG_VTNR. Without it, X goes looking for a free VT,
+# which a non-root X server is not allowed to take, and dies at once.
+export XDG_VTNR="$vt"
+# -keeptty keeps X on this login's tty so its output can go to the log
+started=$(date +%s)
+startxfce4 -- -keeptty > "$LOG" 2>&1
+status=$?
+
+# A session that lasted a while and ended was a normal logout
+if [ $(( $(date +%s) - started )) -lt 10 ]; then
+    fail "startxfce4 exited after $(( $(date +%s) - started )) s with status $status."
+fi
+exit 0

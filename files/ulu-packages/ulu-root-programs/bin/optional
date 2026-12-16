@@ -398,6 +398,84 @@ install_external_tools() {
     fi
 }
 
+### CRT MONITOR ###
+# Replaces LightDM with crt-login on tty1 (username remembered, password only),
+# then XFCE starts with the picked monitor profile. Profiles come from the
+# HP A4032A and Sony HMD-A400 manuals; Custom is set in the login's Settings.
+setup_crt() {
+    local monitor setting choice
+
+    if ! command -v startxfce4 >/dev/null 2>&1; then
+        echo "Error: the CRT login only starts XFCE, and XFCE is not installed. Skipping." >&2
+        return 1
+    fi
+
+    echo -e "\e[1mSelect the CRT monitor\e[0m"
+    echo "1. HP A4032A (17 in., up to 1280x1024 @ 75 Hz)"
+    echo "2. Sony HMD-A400 (19 in., up to 1600x1200 @ 60 Hz)"
+    echo "3. Custom (enter the timings in the login menu: Settings > Profile Menu > Custom)"
+    while true; do
+        read -p "Enter your choice (1, 2, or 3): " choice
+        [[ "$choice" =~ ^[123]$ ]] && break
+        echo "Invalid choice. Please enter 1, 2, or 3."
+    done
+    case "$choice" in
+        1) monitor=hp-a4032a ;;
+        2) monitor=sony-hmd-a400 ;;
+        3) monitor=custom ;;
+    esac
+
+    setting=recommended
+    if [ "$monitor" != custom ]; then
+        echo -e "\e[1mSelect the setting\e[0m"
+        echo "1. Recommended (1280x1024 @ 72 Hz)"
+        if [ "$monitor" = hp-a4032a ]; then
+            echo "2. Max (1280x1024 @ 75 Hz)"
+        else
+            echo "2. Max (1600x1200 @ 60 Hz)"
+        fi
+        echo "3. Lowest (640x480 @ 60 Hz)"
+        while true; do
+            read -p "Enter your choice (1, 2, or 3): " choice
+            [[ "$choice" =~ ^[123]$ ]] && break
+            echo "Invalid choice. Please enter 1, 2, or 3."
+        done
+        case "$choice" in
+            2) setting=max ;;
+            3) setting=lowest ;;
+        esac
+    fi
+
+    # python-pam checks the password, xinit starts XFCE from tty1, yad draws the brightness slider
+    pacman -S --noconfirm --needed python-pam xorg-xinit xorg-xrandr xorg-xset yad || true
+
+    if ! install_ulu_package ulu-optional-crt; then
+        echo "Error: ulu-optional-crt did not install cleanly, LightDM was left in place." >&2
+        return 1
+    fi
+
+    # Keep the colour, custom timings and username from an earlier setup
+    . /usr/lib/ulu-crt/crt-common.sh
+    crt_load
+    [ -n "$CRT_USERNAME" ] || CRT_USERNAME="$ACTUAL_USER"
+    crt_valid_username "$CRT_USERNAME" || CRT_USERNAME=""
+    # Custom stays on the saved monitor until its timings are complete
+    if [ "$monitor" = custom ]; then
+        CRT_MONITOR=custom
+        if ! crt_mode; then
+            echo "Custom has no usable timings yet: XFCE keeps the HP A4032A Recommended profile until they are entered in the login's Settings."
+            CRT_MONITOR=hp-a4032a
+            CRT_SETTING=recommended
+        fi
+    else
+        CRT_MONITOR="$monitor"
+        CRT_SETTING="$setting"
+    fi
+    crt_save || { echo "Error: could not write $CRT_CONF." >&2; return 1; }
+
+    reset-permissions
+    crt-setup enable
+}
 
 # OPTIONAL PROGRAMS
 read -p "Do you want to install optional programs? [y/N] " optional1
@@ -434,6 +512,12 @@ read -p "Do you want to install optional dotfiles? [y/N] " dotfiles_ans
 if [ "$dotfiles_ans" = "y" ] || [ "$dotfiles_ans" = "Y" ]; then
     install_ulu_home_package ulu-optional-dotfiles
     reset-permissions
+fi
+
+# CRT MONITOR
+read -p "Do you want to set up a CRT monitor? (XFCE only, replaces LightDM with a terminal login) [y/N] " crt_ans
+if [ "$crt_ans" = "y" ] || [ "$crt_ans" = "Y" ]; then
+    setup_crt
 fi
 
 # RESET PROFILE TO DEFAULT
@@ -500,7 +584,7 @@ fi
 # PERSONAL PACKAGES
 read -p "Do you want to install packages? (Personal Packages) [y/N] " personal
 if [ "$personal" = "y" ] || [ "$personal" = "Y" ]; then
-    runuser -u "$ACTUAL_USER" -- env HOME="/home/$ACTUAL_USER" XDG_CACHE_HOME="/home/$ACTUAL_USER/.cache" XDG_CONFIG_HOME="/home/$ACTUAL_USER/.config" XDG_DATA_HOME="/home/$ACTUAL_USER/.local/share" paru -S gparted gsmartcontrol gpu-screen-recorder-gtk-git github-desktop nicotine+ miniupnpc testdisk tenacity pipewire-jack qbittorrent thunderbird python-pipx songrec mangohud lib32-mangohud librewolf tmux font-manager bleachbit element-desktop libreoffice noto-fonts-cjk noto-fonts-emoji tauon-music-box freetube alsa-utils gimp haruna kate konsole kcalc okular ark akregator mesa-tkg-git lib32-mesa-tkg-git picard google-earth-pro hydra-launcher-bin prismlauncher zip 7zip kimageformats
+    runuser -u "$ACTUAL_USER" -- env HOME="/home/$ACTUAL_USER" XDG_CACHE_HOME="/home/$ACTUAL_USER/.cache" XDG_CONFIG_HOME="/home/$ACTUAL_USER/.config" XDG_DATA_HOME="/home/$ACTUAL_USER/.local/share" paru -S gparted gsmartcontrol gpu-screen-recorder-gtk-git github-desktop nicotine+ miniupnpc testdisk tenacity pipewire-jack qbittorrent thunderbird python-pipx songrec mangohud lib32-mangohud librewolf tmux font-manager bleachbit element-desktop libreoffice noto-fonts-cjk noto-fonts-emoji tauon-music-box freetube alsa-utils gimp haruna kate konsole kcalc okular ark akregator mesa-tkg-git lib32-mesa-tkg-git picard google-earth-pro hydra-launcher-bin prismlauncher zip 7zip kimageformats btrfs-progs
 fi
 
 # FINAL REBOOT PROMPT

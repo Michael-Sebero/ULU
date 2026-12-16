@@ -24,12 +24,18 @@ ULU_PROGRAMS=(
     alarm compare-objects disable-ipv6 fix-xfs plan-s refresh-keyring regedit
     timed-shutdown timer tools winedir
     pd scx_imperator scx_aura hardening-script ephemeral-overlay steal game-focus
+    crt-login crt-display crt-brightness crt-setup crt-session
 )
 for p in "${ULU_PROGRAMS[@]}"; do
     [ -f "/bin/$p" ] || continue
     chown root:root "/bin/$p"
     chmod 755 "/bin/$p"
 done
+
+# CRT login (optional): files its user session reads come out of a 027-umask clone as 640
+if [ -x /bin/crt-setup ]; then
+    /bin/crt-setup permissions || true
+fi
 
 # /ulu (timestamps and logs written by rc.local)
 if [ -d /ulu ]; then
@@ -55,7 +61,7 @@ fi
 
 # /etc/default
 chmod 755 /etc/default 2>/dev/null || true
-for f in /etc/default/grub /etc/default/grub.local /etc/default/earlyoom /etc/default/ufw; do
+for f in /etc/default/grub /etc/default/grub.local /etc/default/grub.crt /etc/default/earlyoom /etc/default/ufw; do
     chmod 644 "$f" 2>/dev/null || true
 done
 # Desktop
