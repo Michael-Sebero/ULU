@@ -4,8 +4,5 @@ QTWEBENGINE_CHROMIUM_FLAGS="-blink-settings=darkModeEnabled=true --enable-featur
 ### Mesa/Vulkan Config (AMD RDNA 4 - Radeon RX 9070) ###
 AMD_VULKAN_ICD=RADV
 
-### Wine/Proton Config ###
-VKD3D_SHADER_CACHE_PATH=$HOME/.cache/vkd3d
-
 ### Locale ###
 LANG=en_US.UTF-8

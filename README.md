@@ -17,7 +17,7 @@ Originally I was inspired by Luke Smith's [LARBS](https://github.com/LukeSmithxy
 ### **High Performance Kernel & Schedulers**
 * [XanMod](https://xanmod.org/) - Custom Linux kernel optimized for speed, responsiveness and desktop performance
 * [SCX-AURA](https://github.com/Michael-Sebero/SCX-AURA) - Laptop CPU scheduler based on [scx_bpfland](https://github.com/sched-ext/scx/tree/main/scheds/rust/scx_bpfland) and inspired by the [XNU](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/sched_clutch.c) scheduler
-* [SCX-IMPERATOR](https://github.com/Michael-Sebero/SCX-IMPERATOR) - Gaming CPU scheduler based on [scx_cake](https://github.com/RitzDaCat/scx_cake) and [scx_lavd](https://github.com/sched-ext/scx/tree/main/scheds/rust/scx_lavd)
+* [SCX-IMPERATOR](https://github.com/Michael-Sebero/SCX-IMPERATOR) - Gaming CPU scheduler based on [scx_cake](https://github.com/sched-ext/scx/tree/main/scheds/rust/scx_cake) and [scx_lavd](https://github.com/sched-ext/scx/tree/main/scheds/rust/scx_lavd)
 
 ### **Security Software**
 * [AppArmor](https://en.wikipedia.org/wiki/AppArmor) - Mandatory access control framework for process-level security
@@ -160,7 +160,7 @@ Disk and SSD performance is tuned through scheduler and queue optimizations. NVM
 
 **TRIM:** `rc.local` runs `fstrim` on ext4, XFS, Btrfs and F2FS filesystems whose device supports discard (also through LUKS or LVM when discards are passed through) if the last successful TRIM was at least 7 days ago. This reclaims unused blocks to preserve SSD longevity and prevent write performance degradation.
 
-**Logging:** On systemd, the journal is kept in RAM instead of on disk, so logs from earlier boots are not kept; a later drop-in such as `/etc/systemd/journald.conf.d/99-local.conf` overrides this. Panic and oops logs the kernel saves in UEFI variables (pstore) are moved to disk at the next boot instead of accumulating in the firmware's NVRAM: to `/var/lib/systemd/pstore` by `systemd-pstore` on systemd and to `/var/lib/pstore` by `rc.local` on other inits.
+**Logging:** On systemd, the journal is kept on disk, capped at 50 MB and synced every 5 seconds, so `errors -b` can show the previous boot after a freeze; a later drop-in such as `/etc/systemd/journald.conf.d/99-local.conf` overrides this. Panic and oops logs the kernel saves in UEFI variables (pstore) are moved to disk at the next boot instead of accumulating in the firmware's NVRAM: to `/var/lib/systemd/pstore` by `systemd-pstore` on systemd and to `/var/lib/pstore` by `rc.local` on other inits.
 
 ### CPU Architecture Detection & ALHP Package Integration
 On Arch-based systems, the installer detects whether the CPU supports x86-64-v3 or v4 and adds the matching ALHP repositories, which provide Arch packages rebuilt for those levels. They take priority over core, extra and multilib on Arch and over Arch's extra and multilib on Artix, whose own repositories stay as they are. Packages ALHP doesn't rebuild still come from the standard repositories.

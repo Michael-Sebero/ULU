@@ -21,7 +21,8 @@ else
 fi
 
 echo "clearing user cache..."
-find ~/.cache -mindepth 1 -maxdepth 2 -atime +7 -exec rm -rf {} + 2>/dev/null || true
+# By modification time: ULU mounts with noatime. Shader caches are kept
+find ~/.cache \( -name 'mesa_shader_cache*' -o -name 'radv_builtin_shaders*' -o -name nvidia \) -prune -o -type f -mtime +7 -exec rm -f {} + 2>/dev/null || true
 
 echo "clearing aur helper cache..."
 for dir in ~/.cache/yay ~/.cache/paru; do

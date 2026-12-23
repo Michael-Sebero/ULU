@@ -38,9 +38,59 @@ detect_init_system() {
 
 INIT_SYSTEM=$(detect_init_system)
 
+### PACKAGE MANAGER ###
+if command -v pacman >/dev/null 2>&1; then
+    PKG_MGR=pacman
+elif command -v xbps-install >/dev/null 2>&1; then
+    PKG_MGR=xbps
+else
+    PKG_MGR=apt
+fi
+
+install_packages() {
+    case "$PKG_MGR" in
+        pacman) pacman -S --noconfirm --needed "$@" ;;
+        xbps) xbps-install -Sy "$@" ;;
+        apt) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" ;;
+    esac
+}
+
+# Only names that are installed: pacman -R refuses the whole list over one missing package
+remove_packages() {
+    local pkg
+    local installed=()
+
+    for pkg in "$@"; do
+        case "$PKG_MGR" in
+            pacman) pacman -Qq "$pkg" >/dev/null 2>&1 ;;
+            xbps) xbps-query "$pkg" >/dev/null 2>&1 ;;
+            apt) dpkg -s "$pkg" >/dev/null 2>&1 ;;
+        esac && installed+=("$pkg")
+    done
+    [ "${#installed[@]}" -gt 0 ] || return 0
+
+    case "$PKG_MGR" in
+        pacman) pacman -R --noconfirm "${installed[@]}" ;;
+        xbps) xbps-remove -y "${installed[@]}" ;;
+        apt) DEBIAN_FRONTEND=noninteractive apt-get remove -y "${installed[@]}" ;;
+    esac
+}
+
+# Artix ships each service in a separate <package>-<init> package
+init_suffix() {
+    [ "$PKG_MGR" = pacman ] || return 0
+    case "$INIT_SYSTEM" in
+        s6|openrc|runit|dinit) echo "-$INIT_SYSTEM" ;;
+    esac
+}
+
 # SERVICE REMOVAL HELPER
 remove_service() {
     service_name="$1"
+    if [ -d /run/systemd/system ]; then
+        systemctl disable "$service_name" >/dev/null 2>&1 || true
+        return 0
+    fi
     case "$INIT_SYSTEM" in
         openrc)
             rc-update del "$service_name" default 2>/dev/null || true
@@ -63,26 +113,22 @@ remove_service() {
 
 ### STRIP UFW/APPARMOR/FAIL2BAN FOR WHICHEVER INIT SYSTEM IS ACTIVE ###
 remove_security_features() {
-    case "$INIT_SYSTEM" in
-        s6)
-            pacman -R --noconfirm gufw ufw apparmor fail2ban ufw-s6 apparmor-s6 fail2ban-s6 || true
-            ;;
-        openrc)
-            pacman -R --noconfirm gufw ufw apparmor fail2ban ufw-openrc apparmor-openrc fail2ban-openrc || true
-            ;;
-        runit)
-            pacman -R --noconfirm gufw ufw apparmor fail2ban ufw-runit apparmor-runit fail2ban-runit || true
-            ;;
-        dinit)
-            pacman -R --noconfirm gufw ufw apparmor fail2ban ufw-dinit apparmor-dinit fail2ban-dinit || true
-            ;;
-        *)
-            pacman -R --noconfirm gufw ufw apparmor fail2ban || true
-            ;;
-    esac
+    local base suffix
+    local pkgs=(gufw ufw fail2ban)
+
+    # On Debian/Ubuntu other packages (snapd) depend on apparmor: there it is only disabled
+    [ "$PKG_MGR" = apt ] || pkgs+=(apparmor)
+    suffix=$(init_suffix)
+    if [ -n "$suffix" ]; then
+        for base in ufw apparmor fail2ban; do
+            pkgs+=("$base$suffix")
+        done
+    fi
+
     remove_service ufw
     remove_service apparmor
     remove_service fail2ban
+    remove_packages "${pkgs[@]}" || true
     case "$INIT_SYSTEM" in
         openrc) rc-update -u || true ;;
         s6) command -v s6-db-reload >/dev/null 2>&1 && s6-db-reload ;;
@@ -105,7 +151,13 @@ add_service() {
             rc-update add "$service_name" default 2>/dev/null || true
             ;;
         runit)
-            [ -d "/etc/runit/sv/$service_name" ] && ln -sf "/etc/runit/sv/$service_name" /etc/runit/runsvdir/default/
+            # /etc/runit/sv on Artix, /etc/sv on Void
+            for sv_dir in /etc/runit/sv /etc/sv; do
+                if [ -d "$sv_dir/$service_name" ]; then
+                    ln -sfn "$sv_dir/$service_name" "/etc/runit/runsvdir/default/$service_name"
+                    break
+                fi
+            done
             ;;
         dinit)
             for dinit_dir in /etc/dinit.d /usr/lib/dinit.d; do
@@ -147,13 +199,11 @@ clear_profile() {
 # $1 is "desktop" or "laptop"; laptops do not use fail2ban (same as the installer)
 restore_security_features() {
     local pkgs=(gufw ufw apparmor)
-    local base suffix=""
+    local base suffix
 
     [ "$1" = "desktop" ] && pkgs+=(fail2ban)
 
-    case "$INIT_SYSTEM" in
-        s6|openrc|runit|dinit) suffix="-$INIT_SYSTEM" ;;
-    esac
+    suffix=$(init_suffix)
     if [ -n "$suffix" ]; then
         for base in ufw apparmor fail2ban; do
             [ "$base" = "fail2ban" ] && [ "$1" != "desktop" ] && continue
@@ -161,7 +211,7 @@ restore_security_features() {
         done
     fi
 
-    pacman -S --noconfirm --needed "${pkgs[@]}" || true
+    install_packages "${pkgs[@]}" || true
 
     add_service apparmor
     add_service ufw
@@ -284,7 +334,7 @@ fetch_ulu_repo() {
     [ -d "$ULU_PKG_DIR" ] && return 0
 
     if ! command -v git >/dev/null 2>&1; then
-        pacman -S --noconfirm --needed git || {
+        install_packages git || {
             echo "Error: git is required but could not be installed." >&2
             return 1
         }
@@ -491,7 +541,7 @@ if [ "$optional1" = "y" ] || [ "$optional1" = "Y" ]; then
     install_external_tools /bin "" "" "${ULU_BIN_TOOLS[@]}"
 
     reset-permissions
-    pacman -S --noconfirm python-dateutil python-xlib python-pyaudio python-pipenv python-matplotlib python-tqdm python-magic python-piexif python-moviepy python-brotli python-websockets python-librosa python-pypdf2 python-pytesseract || true
+    pacman -S --noconfirm python-dateutil python-xlib python-pyaudio python-pipenv python-matplotlib python-tqdm python-magic python-piexif python-brotli python-websockets python-librosa python-pytesseract || true
 fi
 
 # OPTIONAL EMULATORS
@@ -575,9 +625,9 @@ if [ "$swap" = "y" ] || [ "$swap" = "Y" ]; then
     grep -qxF '/swapfile none swap sw 0 0' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
-# AMD OVERCLOCK
-read -p "Do you want to overclock/undervolt an AMD card? (Artix/Arch only) [y/N] " AMD
-if [ "$AMD" = "y" ] || [ "$AMD" = "Y" ]; then
+# GPU OVERCLOCK
+read -p "Do you want to install LACT to overclock/undervolt an AMD, NVIDIA or Intel GPU? (Artix/Arch only) [y/N] " lact_ans
+if [ "$lact_ans" = "y" ] || [ "$lact_ans" = "Y" ]; then
     pacman -S lact
 fi
 

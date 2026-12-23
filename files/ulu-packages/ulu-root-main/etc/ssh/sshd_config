@@ -20,7 +20,7 @@ ClientAliveInterval 60
 ClientAliveCountMax 3
 UseDNS no
 GSSAPIAuthentication no
-Compression delayed
+Compression yes
 
 # Cryptography settings
 # Post-quantum only: no RSA, ECDSA or classical-only key exchange. Host and user keys are

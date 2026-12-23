@@ -509,6 +509,7 @@ if [ "\$n" -eq 0 ]; then
     exit 1
 fi
 mv -f "$ldir/limine.conf.new" "$ldir/limine.conf"
+cp -f "$ldir/limine.conf" "$esp/EFI/BOOT/limine.conf"
 for f in "$ldir"/vmlinuz-* "$ldir"/booster-*.img "$ldir"/*-ucode.img; do
     case "\$keep" in *" \${f##*/} "*) ;; *) rm -f "\$f" ;; esac
 done
@@ -1140,12 +1141,17 @@ if [ "$choice" = "5" ]; then
   careful_install \
     linux-xanmod-edge-x64v3 linux-xanmod-edge-x64v3-headers protonup-git \
     fail2ban $(init_pkg fail2ban) cpupower $(init_pkg cpupower)
+  # Artix has no nvidia-utils-runit; on systemd init_pkg returns nvidia-utils itself, which conflicts with nvidia-580xx-utils
+  case "$INIT_SYSTEM" in
+    systemd|runit) NVIDIA_INIT_PKG="" ;;
+    *) NVIDIA_INIT_PKG=$(init_pkg nvidia-utils) ;;
+  esac
   case "$NVIDIA_GPU" in
     open)
       for pkg in nvidia-580xx-dkms nvidia-580xx-utils nvidia-580xx-settings lib32-nvidia-580xx-utils opencl-nvidia-580xx lib32-opencl-nvidia-580xx; do
         pacman -Qq "$pkg" &>/dev/null && pacman -Rdd --noconfirm "$pkg"
       done
-      careful_install nvidia-utils $(init_pkg nvidia-utils) nvidia-settings nvidia-open-dkms
+      careful_install nvidia-utils $NVIDIA_INIT_PKG nvidia-settings nvidia-open-dkms
       careful_install lib32-nvidia-utils
       ;;
     580)
@@ -1153,8 +1159,7 @@ if [ "$choice" = "5" ]; then
         pacman -Qq "$pkg" &>/dev/null && pacman -Rdd --noconfirm "$pkg"
       done
       careful_install nvidia-580xx-utils nvidia-580xx-settings nvidia-580xx-dkms
-      # Artix only: on systemd init_pkg returns nvidia-utils itself, which conflicts with nvidia-580xx-utils
-      [ "$INIT_SYSTEM" = "systemd" ] || careful_install "$(init_pkg nvidia-utils)"
+      [ -z "$NVIDIA_INIT_PKG" ] || careful_install "$NVIDIA_INIT_PKG"
       careful_install lib32-nvidia-580xx-utils
       ;;
   esac
@@ -1558,6 +1563,7 @@ if [ "\$n" -eq 0 ]; then
     exit 1
 fi
 mv -f "$ldir/limine.conf.new" "$ldir/limine.conf"
+cp -f "$ldir/limine.conf" "$esp/EFI/BOOT/limine.conf"
 for f in "$ldir"/vmlinuz-* "$ldir"/initramfs-*.img "$ldir"/*-ucode.img; do
     case "\$keep" in *" \${f##*/} "*) ;; *) rm -f "\$f" ;; esac
 done
@@ -1928,11 +1934,6 @@ fi
 
 # IMPORT FLATPAK BETA REPO
 flatpak remote-add flathub-beta https://flathub.org/beta-repo/flathub-beta.flatpakrepo
-
-# INSTALL PROTON-GE
-if xbps-query protonup-ng &>/dev/null; then
-    su - "$USER" -c "protonup -d /home/$USER/.local/share/Steam/compatibilitytools.d/ && protonup -y"
-fi
 
 ### ULU EXTERNAL TOOLS ###
 

@@ -47,11 +47,6 @@ fi
     done
 
     case "$GPU_VENDOR" in
-        nvidia)
-            nvidia-settings -a "[gpu:0]/AllowGSYNC=1" \
-                           -a "[gpu:0]/AllowVRR=1" \
-                           -a "[gpu:0]/GPUPowerMizerMode=1" 2>/dev/null || true
-            ;;
         amd)
             for card in /sys/class/drm/card[0-9]/device; do
                 [ -d "$card" ] || continue
@@ -77,8 +72,9 @@ fi
         pgrep -x irqbalance >/dev/null 2>&1 || break
         sleep 0.1
     done
+    irq_cpus="1-$(( $(nproc --all) - 1 ))"
     for irq in $(awk -F: '/amdgpu|nvme/ {gsub(/ /,"",$1); print $1}' /proc/interrupts 2>/dev/null); do
-        echo fe > /proc/irq/$irq/smp_affinity 2>/dev/null || true
+        echo "$irq_cpus" > "/proc/irq/$irq/smp_affinity_list" 2>/dev/null || true
     done
 
     # Process Scheduling: Performance Scheduler Initialization

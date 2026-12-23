@@ -51,6 +51,10 @@ if [ -x "$sync" ]; then
         cmdline=${cmdline//|/\\|}
         sed -i "s|\"root=UUID=[^\"]*\"|\"$cmdline\"|" "$sync" || status=1
     fi
+    # Older limine-sync leaves the fallback loader in EFI/BOOT without a config
+    if grep -q 'EFI/BOOT/BOOTX64.EFI' "$sync" && ! grep -q 'EFI/BOOT/limine.conf' "$sync"; then
+        sed -i 's|^mv -f "\(.*\)/EFI/limine/limine\.conf\.new" .*|&\ncp -f "\1/EFI/limine/limine.conf" "\1/EFI/BOOT/limine.conf"|' "$sync" || status=1
+    fi
     "$sync" || status=1
 fi
 

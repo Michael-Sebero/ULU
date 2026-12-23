@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Radeon Overclock Daemon
+# LACT GPU daemon
 if [ -x /bin/lact ]; then
     ( sleep 0.1; setsid lact daemon >/dev/null 2>&1 & )
 fi
