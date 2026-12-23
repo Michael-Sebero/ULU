@@ -199,6 +199,39 @@ nvidia_gpu_class() {
     echo "$gen"
 }
 
+# Lunar Lake (Core Ultra 200V) by PCI device ID: prints "gpu" for its Arc Xe2 graphics and "npu" for its NPU
+lunar_lake_devices() {
+    local dev vendor id found=""
+    for dev in /sys/bus/pci/devices/*; do
+        read -r vendor 2>/dev/null < "$dev/vendor" || continue
+        read -r id 2>/dev/null < "$dev/device" || continue
+        [ "$vendor" = 0x8086 ] || continue
+        case "$id" in
+            0x6420|0x64a0|0x64b0) found="$found gpu" ;;
+            0x643e) found="$found npu" ;;
+        esac
+    done
+    echo "${found# }"
+}
+
+lunar_lake_has() {
+    case " ${LUNAR_LAKE:-} " in
+        *" $1 "*) return 0 ;;
+    esac
+    return 1
+}
+
+# GPU compute and NPU device nodes belong to the render group; older udev rules leave /dev/accel root-only
+setup_lunar_lake_access() {
+    groupadd -rf render
+    usermod -aG video,render "$(logname)"
+    if lunar_lake_has npu; then
+        mkdir -p /etc/udev/rules.d
+        echo "SUBSYSTEM==\"accel\", KERNEL==\"accel*\", GROUP=\"render\", MODE=\"0660\"" > /etc/udev/rules.d/70-intel-npu.rules
+        chmod 644 /etc/udev/rules.d/70-intel-npu.rules
+    fi
+}
+
 read_choice() {
     while :; do
         if ! read -r -p "Enter your choice (1-5): " choice; then
@@ -206,7 +239,17 @@ read_choice() {
             exit 1
         fi
         case "$choice" in
-            [1-4]) return 0 ;;
+            [1-3]) return 0 ;;
+            4)
+                LUNAR_LAKE=$(lunar_lake_devices)
+                if lunar_lake_has gpu; then
+                    echo "Intel Lunar Lake detected: setting up Arc Xe2 compute and VA-API video acceleration"
+                fi
+                if lunar_lake_has npu; then
+                    echo "Intel Lunar Lake NPU detected: setting up NPU acceleration"
+                fi
+                return 0
+                ;;
             5)
                 NVIDIA_GPU=$(nvidia_gpu_class)
                 case "$NVIDIA_GPU" in
@@ -1133,6 +1176,18 @@ if [ "$choice" = "4" ]; then
     linux-x64v3 linux-x64v3-headers \
     vulkan-intel lib32-vulkan-intel libva-utils throttled \
     tlp $(init_pkg tlp) blueman bluez $(init_pkg bluez) brightnessctl
+  if lunar_lake_has gpu; then
+    careful_install \
+      linux-firmware-intel intel-media-driver libvpl vpl-gpu-rt \
+      intel-compute-runtime level-zero-loader ocl-icd \
+      openvino openvino-intel-gpu-plugin python-openvino
+  fi
+  if lunar_lake_has npu; then
+    careful_install \
+      linux-firmware-intel intel-npu-driver intel-npu-compiler level-zero-loader \
+      openvino openvino-intel-npu-plugin python-openvino
+  fi
+  [ -z "$LUNAR_LAKE" ] || setup_lunar_lake_access
 fi
 
 # NVIDIA-DESKTOP CHOICE
@@ -1872,6 +1927,19 @@ if [ "$choice" = "4" ]; then
   careful_install \
     mesa-vulkan-intel mesa-vulkan-intel-32bit libva-utils \
     tlp blueman bluez brightnessctl
+  if lunar_lake_has gpu; then
+    # Void has no intel-compute-runtime: OpenCL comes from Mesa Rusticl, which is off until RUSTICL_ENABLE names the driver
+    careful_install \
+      linux-firmware-intel intel-media-driver libvpl vpl-gpu-rt \
+      mesa-opencl ocl-icd
+    grep -qs "^RUSTICL_ENABLE=" /etc/environment || echo "RUSTICL_ENABLE=iris" >> /etc/environment
+  fi
+  if lunar_lake_has npu; then
+    # The NPU firmware is in linux-firmware-network on Void
+    careful_install linux-firmware-network
+    echo "Void does not package the Intel NPU driver or OpenVINO: only the NPU kernel driver, firmware and permissions are set up." >&2
+  fi
+  [ -z "$LUNAR_LAKE" ] || setup_lunar_lake_access
 fi
 
 # NVIDIA-DESKTOP CHOICE
@@ -2264,6 +2332,62 @@ install_xanmod_kernel() {
     careful_install "$kernel_pkg" || careful_install "linux-xanmod-x64v3" || careful_install linux-xanmod
 }
 
+### INTEL LUNAR LAKE (laptops) ###
+
+setup_lunar_lake() {
+    local series ov_suite="" npu_build="" pkg tmp url
+    series=$(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+    case "$series" in
+        noble) ov_suite=ubuntu24; npu_build=ubuntu2404 ;;
+        resolute) ov_suite=ubuntu26; npu_build=ubuntu2604 ;;
+    esac
+
+    # Intel graphics PPA: the compute packages in 24.04 predate Lunar Lake, and the NPU driver needs its newer libze1
+    if [ -n "$npu_build" ]; then
+        command -v add-apt-repository &>/dev/null || careful_install software-properties-common
+        add-apt-repository -y ppa:kobuk-team/intel-graphics || echo "Warning: could not add the Intel graphics PPA, using the distribution packages." >&2
+        apt-get update
+    fi
+
+    if lunar_lake_has gpu; then
+        careful_install intel-media-va-driver-non-free libvpl2 libze1 libze-intel-gpu1 intel-opencl-icd
+        for pkg in libmfx-gen1.2 libmfx-gen1; do
+            if apt-cache show "$pkg" &>/dev/null; then
+                careful_install "$pkg"
+                break
+            fi
+        done
+    fi
+
+    if [ -z "$npu_build" ]; then
+        echo "Intel builds OpenVINO and its NPU driver for Ubuntu 24.04 and 26.04 (and Mint releases based on them) only, skipping both." >&2
+        setup_lunar_lake_access
+        return 0
+    fi
+
+    if lunar_lake_has npu; then
+        careful_install libze1 libtbb12
+        tmp=$(mktemp -d)
+        url=$(curl -fsSL https://api.github.com/repos/intel/linux-npu-driver/releases/latest | grep -oE "https://[^\"]*-${npu_build}\.tar\.gz" | head -n1)
+        if [ -z "$url" ] || ! curl -fsSL "$url" | tar -xz -C "$tmp" \
+            || ! find "$tmp" -name "*.deb" -exec env DEBIAN_FRONTEND=noninteractive apt-get install -y {} +; then
+            echo "Warning: the Intel NPU driver did not install." >&2
+            ULU_FAILED+=(intel-npu-driver)
+        fi
+        rm -rf "$tmp"
+    fi
+
+    mkdir -p /etc/apt/keyrings
+    curl -fsSL https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | gpg --dearmor --yes -o /etc/apt/keyrings/intel-openvino.gpg
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/intel-openvino.gpg] https://apt.repos.intel.com/openvino $ov_suite main" > /etc/apt/sources.list.d/intel-openvino.list
+    chmod 644 /etc/apt/keyrings/intel-openvino.gpg /etc/apt/sources.list.d/intel-openvino.list
+    apt-get update
+    # With recommended packages, unlike careful_install, so the GPU and NPU plugins come along
+    DEBIAN_FRONTEND=noninteractive apt-get install -y openvino || ULU_FAILED+=(openvino)
+
+    setup_lunar_lake_access
+}
+
 # AMD-DESKTOP CHOICE
 if [ "$choice" = "1" ]; then
     install_xanmod_kernel edge
@@ -2286,6 +2410,7 @@ fi
 if [ "$choice" = "4" ]; then
     install_xanmod_kernel ""
     careful_install mesa-vulkan-drivers mesa-vulkan-drivers:i386 vainfo tlp tlp-rdw blueman bluez brightnessctl
+    [ -z "$LUNAR_LAKE" ] || setup_lunar_lake
 fi
 
 # NVIDIA-DESKTOP CHOICE

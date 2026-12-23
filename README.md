@@ -40,6 +40,7 @@ Originally I was inspired by Luke Smith's [LARBS](https://github.com/LukeSmithxy
 * [Proton GE](https://github.com/GloriousEggroll/proton-ge-custom) for Steam, installed with protonup
 * [Booster](https://github.com/anatol/booster) - Fast initramfs generator that replaces mkinitcpio and dracut
 * Battery life optimizations for laptops via [TLP](https://github.com/linrunner/TLP)
+* Intel Lunar Lake laptops (Core Ultra 200V), detected by the installer: Arc Xe2 compute, VA-API video acceleration and NPU acceleration through [OpenVINO](https://github.com/openvinotoolkit/openvino) (on Debian-based systems, OpenVINO and the NPU need Ubuntu 24.04, 26.04 or a Mint release based on them)
 * [Mimalloc](https://github.com/microsoft/mimalloc) - High-performance memory allocator
 * [Ephemeral Overlay](https://github.com/Michael-Sebero/Ephemeral-Overlay) - Frequently written directories are overlaid in OverlayFS/TMPFS to reduce disk I/O
 * [Real-time](https://gitlab.archlinux.org/archlinux/packaging/packages/realtime-privileges) scheduling privileges for low-latency audio
@@ -77,6 +78,8 @@ Originally I was inspired by Luke Smith's [LARBS](https://github.com/LukeSmithxy
 | **Flatpak** | ✅ | ✅ | ✅ |
 | **Proton GE** | ✅ | ❌ | ❌ |
 | **TLP** | ✅ | ✅ | ✅ |
+| **Lunar Lake Xe2 & VA-API** | ✅ | ✅ | ✅ |
+| **Lunar Lake NPU & OpenVINO** | ✅ | ❌ | ✅ |
 | **Mimalloc** | ✅ | ✅ | ✅ |
 | **Ephemeral Overlay** | ✅ | ✅ | ✅ |
 | **Real-time Audio** | ✅ | ✅ | ✅ |
