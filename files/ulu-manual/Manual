@@ -16,6 +16,10 @@
 
  - To update all of your system's packages at once run the command [ update ]
 
+ - On NixOS, ULU's settings are in /etc/nixos/ulu.json and [ optional ] changes them. Packages are added in your own configuration,
+   run [ doas nixos-rebuild switch ] after editing it. [ rollback ] takes no package there: it returns the whole system to its
+   previous generation. [ ulu-sync ] pulls the newest version of the external tools.
+
  - If you want to update ULU to the newest version, run the command [ upgrade ]
 
  - ULU gives the system a new random machine ID at every boot.

@@ -1,0 +1,14 @@
+#!/bin/bash
+# Switch back to the previous NixOS generation
+
+if [ "$(id -u)" -ne 0 ]; then
+    command -v doas >/dev/null 2>&1 && exec doas "$0" "$@"
+    exec sudo "$0" "$@"
+fi
+
+if [ $# -gt 0 ]; then
+    echo "NixOS rolls back the whole system, not single packages. Run rollback without arguments." >&2
+    exit 1
+fi
+
+exec nixos-rebuild switch --rollback

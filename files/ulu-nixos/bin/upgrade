@@ -1,0 +1,47 @@
+#!/bin/bash
+# Update ULU itself, rebuild and reboot
+
+if [ "$(id -u)" -ne 0 ]; then
+    command -v doas >/dev/null 2>&1 && exec doas "$0" "$@"
+    exec sudo "$0" "$@"
+fi
+
+ULU_DIR=/etc/nixos/ulu
+
+fail() {
+    echo "FAIL  $1" >&2
+    exit 1
+}
+
+if [ -e /etc/nixos/flake.nix ]; then
+    dir=$(dirname "$(readlink -f /etc/nixos/flake.nix)")
+    owner=$(stat -c %U "$dir/flake.nix")
+    lock=$(mktemp) || fail "could not create a temporary file"
+    trap 'rm -f "$lock"' EXIT
+    cat "$dir/flake.lock" > "$lock" 2>/dev/null
+    runuser -u "$owner" -- nix --extra-experimental-features "nix-command flakes" flake update ulu --flake "$dir" ||
+        fail "could not update the ulu flake input"
+    if ! nixos-rebuild boot; then
+        [ -s "$lock" ] && cat "$lock" > "$dir/flake.lock"
+        fail "rebuild failed, flake.lock was restored"
+    fi
+elif [ -d "$ULU_DIR/.git" ]; then
+    old=$(git -C "$ULU_DIR" rev-parse HEAD) || fail "could not read $ULU_DIR"
+    git -C "$ULU_DIR" pull --ff-only || fail "could not update $ULU_DIR"
+    if ! nixos-rebuild boot; then
+        git -C "$ULU_DIR" reset --keep "$old"
+        fail "rebuild failed, ULU is back at ${old:0:7}"
+    fi
+else
+    fail "ULU was not found in /etc/nixos"
+fi
+
+profile=/nix/var/nix/profiles/system
+if [ -e "$profile/etc/ulu/sync.conf" ]; then
+    ULU_SYNC_CONF="$profile/etc/ulu/sync.conf" "$profile/sw/bin/ulu-sync" ||
+        echo "FAIL  some tools were not updated, the old versions stay in place" >&2
+fi
+
+echo "PASS  ULU upgraded. Rebooting in 3 seconds..."
+sleep 3
+systemctl reboot

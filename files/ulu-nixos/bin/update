@@ -1,0 +1,57 @@
+#!/bin/bash
+# Update NixOS, Flatpak apps, firmware and ClamAV definitions
+
+if [ "$(id -u)" -ne 0 ]; then
+    command -v doas >/dev/null 2>&1 && exec doas "$0" "$@"
+    exec sudo "$0" "$@"
+fi
+
+results=()
+failed=0
+
+step() {
+    local name="$1"
+    shift
+    echo -e "\n\033[1m$name\033[0m"
+    if "$@"; then
+        results+=("PASS  $name")
+    else
+        results+=("FAIL  $name")
+        failed=1
+    fi
+}
+
+update_flake() {
+    local dir owner
+    dir=$(dirname "$(readlink -f /etc/nixos/flake.nix)")
+    owner=$(stat -c %U "$dir/flake.nix")
+    # Git refuses to work in a repository owned by someone else
+    runuser -u "$owner" -- nix --extra-experimental-features "nix-command flakes" flake update --flake "$dir"
+}
+
+update_system() {
+    if [ -e /etc/nixos/flake.nix ]; then
+        update_flake && nixos-rebuild switch
+    else
+        nixos-rebuild switch --upgrade
+    fi
+}
+
+# fwupdmgr exits with 2 when there is nothing to update
+update_firmware() {
+    fwupdmgr refresh --force >/dev/null 2>&1
+    fwupdmgr update -y --no-reboot-check
+    case $? in
+        0|2) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+step "NixOS" update_system
+command -v flatpak >/dev/null 2>&1 && step "Flatpak" flatpak update -y --noninteractive
+command -v fwupdmgr >/dev/null 2>&1 && step "Firmware" update_firmware
+systemctl cat clamav-freshclam.service >/dev/null 2>&1 && step "ClamAV definitions" systemctl start clamav-freshclam.service
+
+echo
+printf '%s\n' "${results[@]}"
+exit "$failed"

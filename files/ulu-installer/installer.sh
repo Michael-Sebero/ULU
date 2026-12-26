@@ -1,6 +1,15 @@
 #!/bin/bash
 
-su -c '
+# NixOS installs often have no root password, so sudo is used there
+run_as_root() {
+    if [ -e /etc/NIXOS ] && command -v sudo >/dev/null 2>&1; then
+        sudo bash -c "$1"
+    else
+        su -c "$1"
+    fi
+}
+
+run_as_root '
 
 ### ULU PACKAGE INSTALLATION ###
 
@@ -278,7 +287,181 @@ finish_install() {
     reboot
 }
 
-if command -v pacman &>/dev/null; then
+if [ -e /etc/NIXOS ]; then
+
+#################
+# NIXOS SECTION #
+#################
+
+NIXOS_DIR="/etc/nixos"
+NIXOS_CONF="$NIXOS_DIR/configuration.nix"
+
+### FLAKE CONFIGURATIONS ARE LEFT TO THEIR OWNER ###
+
+if [ -e "$NIXOS_DIR/flake.nix" ]; then
+    cat <<EOF
+$NIXOS_DIR/flake.nix was found, so ULU has to be added to it by hand. Nothing was changed.
+
+1. Add the input:       ulu.url = "github:Michael-Sebero/ULU";
+                        ulu.inputs.nixpkgs.follows = "nixpkgs";
+2. Add to modules:      ulu.nixosModules.default
+3. Add the settings:    ulu = { enable = true; variant = "amd-desktop"; user = "YOUR_USER"; };
+                        (variants: amd-desktop, amd-laptop, intel-desktop, intel-laptop, nvidia-desktop)
+                        or put them in a ulu.json next to flake.nix, so [ optional ] can change them:
+                        ulu = lib.importJSON ./ulu.json;
+4. Rebuild and reboot:  nixos-rebuild boot
+EOF
+    exit 0
+fi
+
+if [ ! -f "$NIXOS_CONF" ]; then
+    echo "$NIXOS_CONF was not found. Nothing was changed." >&2
+    exit 1
+fi
+
+NIXOS_RELEASE=$(. /etc/os-release; echo "$VERSION_ID")
+if [ "$(printf "%s\n" 26.11 "$NIXOS_RELEASE" | sort -V | head -n 1)" != "26.11" ]; then
+    echo "ULU needs NixOS 26.11 or newer, this is $NIXOS_RELEASE. Nothing was changed." >&2
+    exit 1
+fi
+
+### ULU CHOICE SELECTION ###
+
+echo -e "\e[1mSelect a ULU Variant\e[0m"
+echo "1. AMD-DESKTOP"
+echo "2. AMD-LAPTOP"
+echo "3. INTEL-DESKTOP"
+echo "4. INTEL-LAPTOP"
+echo "5. NVIDIA-DESKTOP"
+
+read_choice
+
+case "$choice" in
+    1) ULU_VARIANT="amd-desktop" ;;
+    2) ULU_VARIANT="amd-laptop" ;;
+    3) ULU_VARIANT="intel-desktop" ;;
+    4) ULU_VARIANT="intel-laptop" ;;
+    5) ULU_VARIANT="nvidia-desktop" ;;
+esac
+
+TARGET_USER=${SUDO_USER:-$(logname 2>/dev/null)}
+if [ -z "$TARGET_USER" ] || [ "$TARGET_USER" = "root" ]; then
+    TARGET_USER=$(find /home -mindepth 1 -maxdepth 1 -type d -printf "%f\n" | head -1)
+fi
+id "$TARGET_USER" &>/dev/null || TARGET_USER=""
+
+### DOWNLOAD ULU ###
+
+nixos_git() {
+    if command -v git &>/dev/null; then
+        git "$@"
+    else
+        nix-shell -p git --run "git $(printf "%q " "$@")"
+    fi
+}
+
+if [ -d "$NIXOS_DIR/ulu/.git" ]; then
+    nixos_git -C "$NIXOS_DIR/ulu" pull --ff-only || exit 1
+elif [ -e "$NIXOS_DIR/ulu" ]; then
+    echo "$NIXOS_DIR/ulu exists and is not a ULU checkout. Nothing was changed." >&2
+    exit 1
+else
+    for attempt in $(seq 1 5); do
+        nixos_git clone --depth 1 https://github.com/Michael-Sebero/ULU "$NIXOS_DIR/ulu" && break
+        rm -rf "$NIXOS_DIR/ulu"
+        if [ "$attempt" -eq 5 ]; then
+            echo "Failed to download ULU. Nothing was changed." >&2
+            exit 1
+        fi
+        echo "Attempt $attempt failed, retrying in 5 seconds..." >&2
+        sleep 5
+    done
+fi
+
+### WRITE THE CONFIGURATION ###
+
+NIXOS_BACKUP=$(mktemp -d "$NIXOS_DIR/ulu-backup.XXXXXX") || exit 1
+for conf in configuration.nix ulu.nix ulu.json; do
+    [ -f "$NIXOS_DIR/$conf" ] && cp -p "$NIXOS_DIR/$conf" "$NIXOS_BACKUP/$conf"
+done
+
+restore_nixos_conf() {
+    local conf
+    for conf in configuration.nix ulu.nix ulu.json; do
+        rm -f "$NIXOS_DIR/$conf"
+        [ -f "$NIXOS_BACKUP/$conf" ] && cp -p "$NIXOS_BACKUP/$conf" "$NIXOS_DIR/$conf"
+    done
+    rm -rf "$NIXOS_BACKUP"
+}
+
+ULU_SETTINGS="enable = true; variant = \"$ULU_VARIANT\";"
+[ -n "$TARGET_USER" ] && ULU_SETTINGS+=" user = \"$TARGET_USER\";"
+if [ "$choice" = "5" ]; then
+    case "$NVIDIA_GPU" in
+        580) ULU_SETTINGS+=" nvidiaDriver = \"580\";" ;;
+        legacy) ULU_SETTINGS+=" nvidiaDriver = \"nouveau\";" ;;
+    esac
+fi
+[ -n "${LUNAR_LAKE:-}" ] && ULU_SETTINGS+=" lunarLake = true;"
+
+# Features chosen with [ optional ] are kept when the installer runs again
+ULU_OLD="{ }"
+[ -f "$NIXOS_BACKUP/ulu.json" ] && ULU_OLD="builtins.fromJSON (builtins.readFile $NIXOS_BACKUP/ulu.json)"
+nix-instantiate --eval --strict --json --expr \
+    "removeAttrs ($ULU_OLD) [ \"nvidiaDriver\" \"lunarLake\" ] // { $ULU_SETTINGS }" > "$NIXOS_DIR/ulu.json" || {
+    restore_nixos_conf
+    echo "$NIXOS_DIR/ulu.json could not be written. Your configuration was not changed." >&2
+    exit 1
+}
+
+cat > "$NIXOS_DIR/ulu.nix" <<EOF
+{ lib, ... }:
+{
+  imports = [ ./ulu/files/ulu-nixos ];
+  ulu = lib.importJSON ./ulu.json;
+}
+EOF
+chmod 644 "$NIXOS_DIR/ulu.nix" "$NIXOS_DIR/ulu.json"
+
+# Adds ./ulu.nix to the first imports list
+if ! grep -Eq "^[^#]*\./ulu\.nix" "$NIXOS_CONF"; then
+    awk '\''
+        !done && !inside && /^[^#]*imports[[:space:]]*=/ { inside = 1 }
+        inside && !done && (i = index($0, "[")) && !(match($0, /#/) && RSTART < i) {
+            $0 = substr($0, 1, i) " ./ulu.nix" substr($0, i + 1)
+            done = 1
+        }
+        { print }
+        END { exit !done }
+    '\'' "$NIXOS_BACKUP/configuration.nix" > "$NIXOS_CONF" || {
+        restore_nixos_conf
+        echo "No imports list was found in $NIXOS_CONF. Add  imports = [ ];  to it and run the installer again. Your configuration was not changed." >&2
+        exit 1
+    }
+fi
+
+### BUILD ###
+
+if ! nixos-rebuild boot; then
+    restore_nixos_conf
+    echo "NixOS could not build ULU (see the error above). Your configuration was restored." >&2
+    exit 1
+fi
+rm -rf "$NIXOS_BACKUP"
+
+# Pulls the external tools, so the scheduler is there at the first boot
+NIXOS_PROFILE="/nix/var/nix/profiles/system"
+ULU_SYNC_CONF="$NIXOS_PROFILE/etc/ulu/sync.conf" PATH="$NIXOS_PROFILE/sw/bin:$PATH" ulu-sync ||
+    ULU_FAILED+=("external tools, run [ ulu-sync ] after the reboot")
+
+if [ -n "$TARGET_USER" ] && [ -d "/home/$TARGET_USER/Desktop" ]; then
+    install -m 644 -o "$TARGET_USER" "$NIXOS_DIR/ulu/files/ulu-manual/Manual" "/home/$TARGET_USER/Desktop/Manual"
+fi
+
+# EXIT
+finish_install
+
+elif command -v pacman &>/dev/null; then
 
 ##############################
 # ARTIX / ARCH LINUX SECTION #

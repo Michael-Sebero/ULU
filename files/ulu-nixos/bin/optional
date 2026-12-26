@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+# Turn ULU's optional features on or off in ulu.json, then rebuild
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+if os.geteuid() != 0:
+    tool = "doas" if shutil.which("doas") else "sudo"
+    os.execvp(tool, [tool, sys.argv[0], *sys.argv[1:]])
+
+nixos = os.environ.get("ULU_NIXOS_DIR", "/etc/nixos")
+if os.path.exists(f"{nixos}/flake.nix"):
+    nixos = os.path.dirname(os.path.realpath(f"{nixos}/flake.nix"))
+path = f"{nixos}/ulu.json"
+
+try:
+    with open(path) as f:
+        original = f.read()
+    settings = json.loads(original)
+except FileNotFoundError:
+    sys.exit(
+        f"{path} was not found. Move your ulu options into it as JSON and load it with\n"
+        "  ulu = lib.importJSON ./ulu.json;\n"
+        "or set the options in your configuration by hand."
+    )
+except ValueError as error:
+    sys.exit(f"{path} is not valid JSON: {error}")
+
+
+def ask(text, key, on=True, off=False):
+    current = settings.get(key, off) != off
+    answer = input(f"{text} [{'Y/n' if current else 'y/N'}] ").strip().lower()
+    wanted = answer.startswith("y") if answer else current
+    if wanted and not current:
+        settings[key] = on
+    elif not wanted:
+        settings.pop(key, None)
+    return wanted
+
+
+def choose(title, entries, current):
+    print(f"\033[1m{title}\033[0m")
+    for number, (value, label) in enumerate(entries, 1):
+        print(f"{number}. {label}{' (current)' if value == current else ''}")
+    while True:
+        answer = input(f"Enter your choice (1-{len(entries)}, Enter keeps the current one): ").strip()
+        if not answer:
+            return current
+        if answer.isdigit() and 1 <= int(answer) <= len(entries):
+            return entries[int(answer) - 1][0]
+        print("Invalid choice.")
+
+
+try:
+    ask("Do you want to install optional programs?", "optionalPrograms")
+    ask("Do you want to install game console emulators?", "emulators")
+    ask("Do you want a high quality audio configuration? (32-bit/768kHz compatible devices only)", "audio")
+    ask("Do you want to install optional dotfiles? (existing files are kept)", "dotfiles")
+    crt = settings.get("crt", {})
+    if ask("Do you want to set up a CRT monitor? (XFCE only, replaces the display manager with a terminal login)", "crt", {"enable": True}, {}):
+        settings["crt"] = {
+            "enable": True,
+            "monitor": choose(
+                "Select the CRT monitor",
+                [("hp-a4032a", "HP A4032A"), ("sony-hmd-a400", "Sony HMD-A400")],
+                crt.get("monitor", "hp-a4032a"),
+            ),
+            "setting": choose(
+                "Select the setting",
+                [("recommended", "Recommended"), ("max", "Max"), ("lowest", "Lowest")],
+                crt.get("setting", "recommended"),
+            ),
+        }
+    preset = choose(
+        "Select a profile",
+        [
+            (None, "Default desktop or laptop"),
+            ("performance", "Performance (removes the security features)"),
+            ("amd", "Performance for AMD (removes the security features)"),
+            ("llm", "LLM (removes the security features)"),
+            ("server", "Server"),
+        ],
+        settings.get("preset"),
+    )
+    settings.pop("preset", None)
+    if preset:
+        settings["preset"] = preset
+    zfs = ask("Do you want ZFS? (uses the LTS kernel)", "zfs")
+    ask("Do you want 20 gigs of swap memory?", "swapSize", 20, 0)
+    ask("Do you want to install LACT to overclock/undervolt an AMD, NVIDIA or Intel GPU?", "lact")
+    ask("Do you want logs and temporary files in RAM? (Ephemeral Overlay)", "ephemeralOverlay")
+    ask("Do you want the Limine boot loader? (UEFI only)", "limine")
+    if zfs:
+        settings.pop("kernelV3", None)
+    else:
+        ask("Do you want the kernel compiled for x86-64-v3? (built on this machine at every kernel update)", "kernelV3")
+    ask("Do you want to install packages? (Personal Packages)", "personalPackages")
+except (EOFError, KeyboardInterrupt):
+    sys.exit("\nNothing was changed.")
+
+new = json.dumps(settings, indent=2) + "\n"
+if json.loads(new) == json.loads(original):
+    sys.exit("Nothing was changed.")
+
+with open(path, "w") as f:
+    f.write(new)
+
+if subprocess.run(["nixos-rebuild", "boot"]).returncode != 0:
+    with open(path, "w") as f:
+        f.write(original)
+    sys.exit(f"FAIL  the rebuild failed, {path} was restored")
+
+profile = "/nix/var/nix/profiles/system"
+if os.path.exists(f"{profile}/etc/ulu/sync.conf"):
+    subprocess.run(
+        [f"{profile}/sw/bin/ulu-sync", "--missing"],
+        env={**os.environ, "ULU_SYNC_CONF": f"{profile}/etc/ulu/sync.conf"},
+    )
+print("PASS  the changes apply at the next boot")
+if input("Do you want to reboot now? [y/N] ").strip().lower().startswith("y"):
+    subprocess.run(["systemctl", "reboot"])

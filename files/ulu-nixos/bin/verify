@@ -1,0 +1,51 @@
+#!/bin/bash
+# Check that ULU's services and settings are active. verify --store also checks every file in the Nix store
+
+if [ "$(id -u)" -ne 0 ]; then
+    command -v doas >/dev/null 2>&1 && exec doas "$0" "$@"
+    exec sudo "$0" "$@"
+fi
+
+passed=0
+failed=0
+
+check() {
+    local name="$1"
+    shift
+    if "$@" >/dev/null 2>&1; then
+        echo "PASS  $name"
+        passed=$((passed + 1))
+    else
+        echo "FAIL  $name"
+        failed=$((failed + 1))
+    fi
+}
+
+# Units the configuration doesn't include are left out
+check_unit() {
+    systemctl cat "$1.service" >/dev/null 2>&1 || return 0
+    check "$1" systemctl is-active "$1.service"
+}
+
+for unit in NetworkManager dnscrypt-proxy dnsmasq earlyoom firewall nftables fail2ban tlp apparmor lactd ulu-tune ulu-sync ulu-ephemeral-overlay ulu-machine-id ulu-flathub; do
+    check_unit "$unit"
+done
+
+check "resolv.conf uses dnsmasq" grep -qx "nameserver 127.0.0.1" /etc/resolv.conf
+check "DNS lookup" getent ahostsv4 nixos.org
+check "zram swap" grep -q "^/dev/zram" /proc/swaps
+if systemctl cat ulu-scheduler.service >/dev/null 2>&1; then
+    check "sched_ext scheduler" grep -qx enabled /sys/kernel/sched_ext/state
+fi
+check "BBR" grep -qx bbr /proc/sys/net/ipv4/tcp_congestion_control
+if [ -r /etc/ulu/sync.conf ]; then
+    while read -r dir _ _ file; do
+        check "$file" test -x "$dir/$file"
+    done < /etc/ulu/sync.conf
+fi
+[ "$1" = --store ] && check "Nix store" nix-store --verify --check-contents
+check "booted into the current configuration" test "$(readlink -f /run/booted-system/kernel)" = "$(readlink -f /run/current-system/kernel)"
+
+echo
+echo "$passed passed, $failed failed"
+[ "$failed" -eq 0 ]

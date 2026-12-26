@@ -8,7 +8,7 @@
 </p>
 
 ## Summary / TLDR
-ULU is a post-installation script and configuration set for Arch, Void and Debian-based Linux distributions. It configures the existing OS for gaming, low-latency workloads and improved security by installing packages and applying configurations. Utility commands are included also which help manage the system.
+ULU is a post-installation script and configuration set for Arch, Void, Debian-based and NixOS Linux distributions. It configures the existing OS for gaming, low-latency workloads and improved security by installing packages and applying configurations. Utility commands are included also which help manage the system.
 
 Originally I was inspired by Luke Smith's [LARBS](https://github.com/LukeSmithxyz/LARBS), which is why ULU's installer is script-based. If you want to see what changes I've made, the files ULU installs are in [files/ulu-packages](https://github.com/Michael-Sebero/ULU/tree/main/files/ulu-packages).
 
@@ -52,43 +52,120 @@ Originally I was inspired by Luke Smith's [LARBS](https://github.com/LukeSmithxy
 * [Earlyoom](https://github.com/rfjakob/earlyoom) - Kills highest usage processes when RAM drops below 15% and free swap (ZRAM and disk combined) below 5%
 * [Nix](https://nixos.org/) - Universal package manager
 * [Limine](https://github.com/limine-bootloader/limine) - Fast boot loader, set as the default boot loader on Arch-based and Void systems
+* [NixOS](https://nixos.org/) module that builds its settings from the same config files the other distributions install
 
 <div align="center">
 
 ## Feature Coverage
 
-| Feature | Arch-based | Void Linux | Debian-based |
-|:--|:---:|:---:|:---:|
-| **SCX** | ✅ | ✅ | ✅ |
-| **AppArmor** | ✅ | ✅ | ✅ |
-| **Chkrootkit** | ✅ | ✅ | ✅ |
-| **ClamAV** | ✅ | ✅ | ✅ |
-| **DNSCrypt** | ✅ | ✅ | ✅ |
-| **DNSMasq** | ✅ | ✅ | ✅ |
-| **Fail2Ban** | ✅ | ✅ | ✅ |
-| **Linux Hardening Script** | ✅ | ✅ | ✅ |
-| **Lynis** | ✅ | ✅ | ✅ |
-| **UFW** | ✅ | ✅ | ✅ |
-| **x86-64-v3 Kernel** | ✅ | ❌ | ✅ |
-| **x86-64-v3/v4 Repositories** | ✅ | ❌ | ❌ |
-| **Booster** | ✅ | ✅ | ❌ |
-| **Limine** | ✅ | ✅ | ❌ |
-| **Machine ID Randomization** | ✅ | ✅ | ✅ |
-| **MAC Address Randomization** | ✅ | ✅ | ✅ |
-| **Flatpak** | ✅ | ✅ | ✅ |
-| **Proton GE** | ✅ | ❌ | ❌ |
-| **TLP** | ✅ | ✅ | ✅ |
-| **Lunar Lake Xe2 & VA-API** | ✅ | ✅ | ✅ |
-| **Lunar Lake NPU & OpenVINO** | ✅ | ❌ | ✅ |
-| **Mimalloc** | ✅ | ✅ | ✅ |
-| **Ephemeral Overlay** | ✅ | ✅ | ✅ |
-| **Real-time Audio** | ✅ | ✅ | ✅ |
-| **GameMode** | ✅ | ✅ | ✅ |
-| **Package Dictionary** | ✅ | ✅ | ✅ |
-| **Earlyoom** | ✅ | ✅ | ✅ |
-| **Nix** | ✅ | ✅ | ✅ |
+| Feature | Arch-based | Void Linux | Debian-based | NixOS |
+|:--|:---:|:---:|:---:|:---:|
+| **SCX** | ✅ | ✅ | ✅ | ✅ |
+| **AppArmor** | ✅ | ✅ | ✅ | ✅ |
+| **Chkrootkit** | ✅ | ✅ | ✅ | ❌ |
+| **ClamAV** | ✅ | ✅ | ✅ | ✅ |
+| **DNSCrypt** | ✅ | ✅ | ✅ | ✅ |
+| **DNSMasq** | ✅ | ✅ | ✅ | ✅ |
+| **Fail2Ban** | ✅ | ✅ | ✅ | ✅ |
+| **Linux Hardening Script** | ✅ | ✅ | ✅ | ✅ |
+| **Lynis** | ✅ | ✅ | ✅ | ✅ |
+| **UFW** | ✅ | ✅ | ✅ | ❌ |
+| **x86-64-v3 Kernel** | ✅ | ❌ | ✅ | ✅ |
+| **x86-64-v3/v4 Repositories** | ✅ | ❌ | ❌ | ❌ |
+| **Booster** | ✅ | ✅ | ❌ | ❌ |
+| **Limine** | ✅ | ✅ | ❌ | ✅ |
+| **Machine ID Randomization** | ✅ | ✅ | ✅ | ✅ |
+| **MAC Address Randomization** | ✅ | ✅ | ✅ | ✅ |
+| **Flatpak** | ✅ | ✅ | ✅ | ✅ |
+| **Proton GE** | ✅ | ❌ | ❌ | ✅ |
+| **TLP** | ✅ | ✅ | ✅ | ✅ |
+| **Lunar Lake Xe2 & VA-API** | ✅ | ✅ | ✅ | ✅ |
+| **Lunar Lake NPU & OpenVINO** | ✅ | ❌ | ✅ | ✅ |
+| **Mimalloc** | ✅ | ✅ | ✅ | ✅ |
+| **Ephemeral Overlay** | ✅ | ✅ | ✅ | ✅ |
+| **Real-time Audio** | ✅ | ✅ | ✅ | ✅ |
+| **GameMode** | ✅ | ✅ | ✅ | ✅ |
+| **Package Dictionary** | ✅ | ✅ | ✅ | ✅ |
+| **Earlyoom** | ✅ | ✅ | ✅ | ✅ |
+| **Nix** | ✅ | ✅ | ✅ | ✅ |
 
 </div>
+
+---
+
+## NixOS
+ULU needs NixOS 26.11 or newer on x86-64. Run the installer with `bash installer.sh`: it downloads ULU to `/etc/nixos/ulu`, writes the settings to `/etc/nixos/ulu.json`, imports ULU in `configuration.nix`, builds the system and reboots. If the build fails, your configuration is restored.
+
+`optional` turns the features in the table below on or off in `ulu.json` and rebuilds.
+
+Steal, Package Dictionary, SCX-IMPERATOR, SCX-AURA, Ephemeral Overlay, Game Focus and the Python tools are pulled straight from their repositories to `/var/lib/ulu/bin` and `~/Tools`, without pinned versions or hashes. `upgrade` and `ulu-sync` pull the newest ones.
+
+Configurations with a `flake.nix` are not edited by the installer. Add ULU to them like this:
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+  inputs.ulu.url = "github:Michael-Sebero/ULU";
+  inputs.ulu.inputs.nixpkgs.follows = "nixpkgs";
+
+  outputs = { nixpkgs, ulu, ... }: {
+    nixosConfigurations.HOSTNAME = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        ulu.nixosModules.default
+        { ulu = nixpkgs.lib.importJSON ./ulu.json; }
+      ];
+    };
+  };
+}
+```
+
+`ulu.json` holds the options:
+
+```json
+{
+  "enable": true,
+  "variant": "amd-desktop",
+  "user": "YOUR_USER"
+}
+```
+
+| Option | Default | Description |
+|:--|:--|:--|
+| `variant` | none, required | `amd-desktop`, `amd-laptop`, `intel-desktop`, `intel-laptop` or `nvidia-desktop` |
+| `user` | `null` | User added to the wheel, gamemode, realtime, networkmanager, video and render groups |
+| `preset` | `null` | `performance`, `amd`, `llm` or `server` (see [presets](#optional-workload-specific-presets)) |
+| `nvidiaDriver` | `"open"` | `open` (Turing and newer), `580` (Maxwell to Volta) or `nouveau` (older) |
+| `lunarLake` | `false` | Arc Xe2 compute, VA-API and NPU support for Intel Core Ultra 200V |
+| `scheduler` | `true` | SCX-IMPERATOR on desktops, SCX-AURA on laptops |
+| `gaming` | `true` | Steam, Wine, GameMode, Gamescope, MangoHud and, on desktops, Proton GE |
+| `hardening` | `true` | The measures of the Linux Hardening Script. Off with the `performance`, `amd` and `llm` presets |
+| `randomizeMachineId` | `true` | New machine ID at every shutdown |
+| `openWebPorts` | `true` | TCP ports 80 and 443 |
+| `externalTools` | `true` | The tools pulled from their repositories |
+| `optionalPrograms` | `false` | Programs such as `alarm`, `timer` and `tools`, Game Focus and the Python tools |
+| `emulators` | `false` | Game console emulators |
+| `personalPackages` | `false` | The personal package list |
+| `audio` | `false` | 32-bit/768kHz PipeWire configuration |
+| `dotfiles` | `false` | Copies the dotfiles once, existing files are kept |
+| `crt` | off | `{ "enable": true, "monitor": "hp-a4032a", "setting": "recommended" }`: XFCE on a CRT with a terminal login |
+| `lact` | `false` | GPU overclocking and undervolting |
+| `swapSize` | `0` | Size of `/swapfile` in GiB |
+| `zfs` | `false` | ZFS with the LTS kernel |
+| `limine` | `false` | Limine boot loader, for UEFI systems |
+| `kernelV3` | `false` | XanMod compiled for x86-64-v3 on your machine at every kernel update |
+| `ephemeralOverlay` | `false` | `/var/log`, `/var/tmp` and `~/.cache` in RAM |
+
+Most values ULU sets are defaults, so a normal setting in your own configuration replaces them.
+
+**Differences from the other distributions:**
+- `update`, `upgrade`, `update-boot`, `clean`, `remove`, `rollback`, `optional` and `verify` are NixOS versions. `rollback` returns the whole system to its previous generation, `verify --store` checks every file in the Nix store
+- Limine, the x86-64-v3 kernel and Ephemeral Overlay are opt-in. Ephemeral Overlay leaves `/etc` on disk because NixOS generates it
+- The hardening measures are NixOS options, because the script edits files in `/etc`
+- UFW is replaced by the NixOS firewall with the same rules: 80 and 443 open, SSH rate-limited when the server is enabled
+- Chkrootkit, Rkhunter and Preload aren't in nixpkgs. Lynis, ClamAV and Vulnix, which lists known vulnerabilities in the installed packages, are included
+- Booster and the x86-64-v3/v4 repositories don't exist for NixOS
+- If the OpenSSH server is enabled, it only accepts ML-DSA keys. Add one to `openssh.authorizedKeys` before rebuilding a machine you reach over SSH
 
 ---
 

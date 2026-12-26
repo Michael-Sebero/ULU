@@ -1,0 +1,40 @@
+#!/bin/bash
+# Remove packages installed with nix profile or Flatpak, and point at the ones declared in /etc/nixos
+
+if [ $# -eq 0 ]; then
+    echo "Usage: remove [ PACKAGE ]" >&2
+    exit 1
+fi
+
+nix_cmd() {
+    nix --extra-experimental-features nix-command "$@"
+}
+
+in_profile() {
+    nix_cmd profile list --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    elements = json.load(sys.stdin).get("elements", {})
+except ValueError:
+    sys.exit(1)
+sys.exit(not (isinstance(elements, dict) and sys.argv[1] in elements))' "$1"
+}
+
+status=0
+for pkg in "$@"; do
+    if in_profile "$pkg"; then
+        nix_cmd profile remove "$pkg" || status=1
+    elif command -v flatpak >/dev/null 2>&1 && flatpak info "$pkg" >/dev/null 2>&1; then
+        flatpak uninstall "$pkg" || status=1
+    else
+        status=1
+        found=$(grep -rnwF --include='*.nix' --exclude-dir=ulu -- "$pkg" /etc/nixos/ 2>/dev/null)
+        if [ -n "$found" ]; then
+            echo "$pkg is declared in your configuration. Delete it there and run: doas nixos-rebuild switch" >&2
+            echo "$found" >&2
+        else
+            echo "$pkg was not found in your Nix profile, Flatpak or /etc/nixos." >&2
+        fi
+    fi
+done
+exit "$status"

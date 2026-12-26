@@ -1,0 +1,32 @@
+#!/bin/bash
+# Delete generations older than 14 days, unused store paths and old caches
+
+if command -v doas >/dev/null 2>&1; then
+    PRIV=doas
+else
+    PRIV=sudo
+fi
+
+echo "deleting generations older than 14 days..."
+[ "$(id -u)" -eq 0 ] || nix-collect-garbage --delete-older-than 14d
+$PRIV nix-collect-garbage --delete-older-than 14d
+
+echo "removing boot entries of deleted generations..."
+$PRIV /run/current-system/bin/switch-to-configuration boot
+
+if command -v flatpak >/dev/null 2>&1; then
+    echo "removing unused flatpak runtimes..."
+    flatpak uninstall --unused -y
+fi
+
+echo "clearing user cache..."
+# By modification time: ULU mounts with noatime. Shader caches are kept, ~/.cache/nix is a git repository
+find ~/.cache \( -name 'mesa_shader_cache*' -o -name 'radv_builtin_shaders*' -o -name nvidia -o -path ~/.cache/nix \) -prune -o -type f -mtime +7 -exec rm -f {} + 2>/dev/null || true
+
+echo "rebuilding font cache..."
+fc-cache -f 2>/dev/null || echo "warning: user font cache partially failed, check ~/.local/share/fonts permissions"
+
+echo "trimming filesystems..."
+$PRIV fstrim -av
+
+echo "done"
