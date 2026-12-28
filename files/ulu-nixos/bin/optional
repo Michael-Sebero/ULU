@@ -96,7 +96,12 @@ try:
         settings.pop("kernelV3", None)
     else:
         ask("Do you want the kernel compiled for x86-64-v3? (built on this machine at every kernel update)", "kernelV3")
-    ask("Do you want to install packages? (Personal Packages)", "personalPackages")
+    if ask("Do you want to install packages? (Personal Packages)", "personalPackages"):
+        ask("Do you want to install LibreOffice?", "libreoffice")
+        ask("Do you want to install GitHub Desktop?", "githubDesktop")
+    else:
+        settings.pop("libreoffice", None)
+        settings.pop("githubDesktop", None)
 except (EOFError, KeyboardInterrupt):
     sys.exit("\nNothing was changed.")
 

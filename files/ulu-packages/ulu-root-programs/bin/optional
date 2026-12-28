@@ -634,7 +634,16 @@ fi
 # PERSONAL PACKAGES
 read -p "Do you want to install packages? (Personal Packages) [y/N] " personal
 if [ "$personal" = "y" ] || [ "$personal" = "Y" ]; then
-    runuser -u "$ACTUAL_USER" -- env HOME="/home/$ACTUAL_USER" XDG_CACHE_HOME="/home/$ACTUAL_USER/.cache" XDG_CONFIG_HOME="/home/$ACTUAL_USER/.config" XDG_DATA_HOME="/home/$ACTUAL_USER/.local/share" paru -S gparted gsmartcontrol gpu-screen-recorder-gtk-git github-desktop nicotine+ miniupnpc testdisk tenacity pipewire-jack qbittorrent thunderbird python-pipx songrec mangohud lib32-mangohud librewolf tmux font-manager bleachbit element-desktop libreoffice noto-fonts-cjk noto-fonts-emoji tauon-music-box freetube alsa-utils gimp haruna kate konsole kcalc okular ark akregator mesa-tkg-git lib32-mesa-tkg-git picard google-earth-pro hydra-launcher-bin prismlauncher zip 7zip kimageformats btrfs-progs
+    personal_extras=()
+    read -p "Do you want to install LibreOffice? [y/N] " libreoffice_ans
+    if [ "$libreoffice_ans" = "y" ] || [ "$libreoffice_ans" = "Y" ]; then
+        personal_extras+=(libreoffice)
+    fi
+    read -p "Do you want to install GitHub Desktop? [y/N] " github_desktop_ans
+    if [ "$github_desktop_ans" = "y" ] || [ "$github_desktop_ans" = "Y" ]; then
+        personal_extras+=(github-desktop)
+    fi
+    runuser -u "$ACTUAL_USER" -- env HOME="/home/$ACTUAL_USER" XDG_CACHE_HOME="/home/$ACTUAL_USER/.cache" XDG_CONFIG_HOME="/home/$ACTUAL_USER/.config" XDG_DATA_HOME="/home/$ACTUAL_USER/.local/share" paru -S gparted gsmartcontrol gpu-screen-recorder-gtk-git nicotine+ miniupnpc testdisk tenacity pipewire-jack qbittorrent thunderbird python-pipx songrec mangohud lib32-mangohud librewolf tmux font-manager bleachbit element-desktop noto-fonts-cjk noto-fonts-emoji tauon-music-box freetube alsa-utils gimp haruna kate konsole kcalc okular ark akregator mesa-tkg-git lib32-mesa-tkg-git picard google-earth-pro hydra-launcher-bin prismlauncher zip 7zip kimageformats btrfs-progs "${personal_extras[@]}"
 fi
 
 # FINAL REBOOT PROMPT

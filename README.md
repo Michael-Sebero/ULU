@@ -146,6 +146,8 @@ Configurations with a `flake.nix` are not edited by the installer. Add ULU to th
 | `optionalPrograms` | `false` | Programs such as `alarm`, `timer` and `tools`, Game Focus and the Python tools |
 | `emulators` | `false` | Game console emulators |
 | `personalPackages` | `false` | The personal package list |
+| `libreoffice` | `false` | LibreOffice, needs `personalPackages` |
+| `githubDesktop` | `false` | GitHub Desktop, needs `personalPackages` |
 | `audio` | `false` | 32-bit/768kHz PipeWire configuration |
 | `dotfiles` | `false` | Copies the dotfiles once, existing files are kept |
 | `crt` | off | `{ "enable": true, "monitor": "hp-a4032a", "setting": "recommended" }`: XFCE on a CRT with a terminal login |

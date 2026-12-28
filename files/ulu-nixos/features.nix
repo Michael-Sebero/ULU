@@ -92,7 +92,12 @@ let
     "xemu"
   ];
 
-  personal = findPackages [
+  personal = findPackages (
+    personalNames
+    ++ optionals cfg.libreoffice [ "libreoffice" ]
+    ++ optionals cfg.githubDesktop [ "github-desktop" ]
+  );
+  personalNames = [
     "alsa-utils"
     "bleachbit"
     "btrfs-progs"
@@ -100,7 +105,6 @@ let
     "font-manager"
     "freetube"
     "gimp"
-    "github-desktop"
     "gparted"
     "gpu-screen-recorder-gtk"
     "gsmartcontrol"
@@ -113,7 +117,6 @@ let
     "kdePackages.kimageformats"
     "kdePackages.konsole"
     "kdePackages.okular"
-    "libreoffice"
     "librewolf"
     "mangohud"
     "miniupnpc"
@@ -213,6 +216,8 @@ in
     audio = mkFlag false "High quality PipeWire configuration for 32-bit/768kHz devices.";
     emulators = mkFlag false "Game console emulators.";
     personalPackages = mkFlag false "The personal package list of `optional`.";
+    libreoffice = mkFlag false "LibreOffice, installed with `personalPackages`.";
+    githubDesktop = mkFlag false "GitHub Desktop, installed with `personalPackages`.";
     dotfiles = mkFlag false "Copy ULU's dotfiles to the home directory of `ulu.user` once. Existing files are kept.";
     lact = mkFlag false "LACT for GPU overclocking and undervolting.";
     crt = {
