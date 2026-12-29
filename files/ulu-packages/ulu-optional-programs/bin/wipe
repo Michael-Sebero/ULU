@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+# wipe: strips every external drive of its partitions and filesystems, then erases all of it.
+# The drives end up blank and the system is left alone.
+# wipe -s: erases the disks this system is running from, then powers off.
+# Neither asks for confirmation.
+
+case "$#$1" in
+  0) system= ;;
+  1-s) system=1 ;;
+  *) echo "Usage: wipe       erase every external drive, which leaves it blank"
+     echo "       wipe -s    erase this system, then power off"
+     exit 1 ;;
+esac
+[ "$EUID" -eq 0 ] || exec sudo -k bash "$0" "$@"
+export PATH="$PATH:/usr/sbin:/sbin" LC_ALL=C
+
+MIB=1048576 STEP=$((16 * 1048576))
+TOOLS=(bash blkdiscard blockdev dd mktemp numfmt rm sleep sync tr wc)   # all that -s has once the disk is gone
+needed=("${TOOLS[@]}")
+if [ -z "$system" ]; then needed+=(awk lsblk wipefs)
+elif [ -z "$WIPE_DISKS" ]; then needed+=(awk chroot findmnt fsfreeze ldd lsblk setsid swapoff)
+fi
+for cmd in "${needed[@]}"; do
+  type -P "$cmd" >/dev/null || { echo "Missing command: $cmd"; exit 1; }
+done
+
+external_disks() {   # USB drives, SD cards and disks behind a Thunderbolt port
+  local name size bus dir
+  lsblk -dnbrpo NAME,SIZE,TRAN | while read -r name size bus; do
+    (( size > 0 )) || continue
+    dir=$(readlink -f "/sys/class/block/${name##*/}")
+    [ "$(cat "$dir/device/type" 2>/dev/null)" != SD ] || bus=sd
+    # the kernel marks PCI devices that are plugged into an external port
+    while [[ $dir == /sys/devices/* ]]; do
+      [ "$(cat "$dir/removable" 2>/dev/null)" != removable ] || bus=port
+      dir=${dir%/*}
+    done
+    case $bus in usb|sd|port) echo "$name" ;; esac
+  done
+}
+
+# prints where a disk is mounted outside the removable-media folders, swap included
+system_mount() {
+  lsblk -nlo MOUNTPOINTS "$1" | grep -vE '^ *$|^(/media/|/run/media/|/mnt(/|$))' | head -n 1
+}
+
+find_drives() {
+  local d
+  for d in $(external_disks); do
+    [ -n "$(system_mount "$d")" ] || echo "$d"
+  done
+}
+
+system_disks() {
+  local dir src
+  for dir in / /usr /boot /boot/efi /efi /var /home /nix; do findmnt -nrvo SOURCE "$dir"; done |
+    grep '^/dev/' | sort -u | while read -r src; do
+      echo "$src"
+      # a btrfs mount names one of its disks, the kernel lists the others
+      src=$(readlink -f "$src")
+      for dir in /sys/fs/btrfs/*/devices/"${src##*/}"; do
+        [ ! -e "$dir" ] || printf '/dev/%s\n' $(ls "${dir%/*}")
+      done
+    done | xargs -r lsblk -nrspo NAME,TYPE 2>/dev/null | awk '$2=="disk" {print $1}' | sort -u
+}
+
+# moves the script into memory, because its own disk is about to be erased
+run_from_ram() {
+  local ram=/run/wipe shell name dir child
+  shell=$(type -P bash)
+  mkdir -p "$ram" && mount -t tmpfs -o exec,mode=700 tmpfs "$ram" || exit 1
+  if ! { mkdir "$ram"/{dev,proc,sys,tmp} && cp -L "$0" "$ram/wipe" &&
+         for name in "${TOOLS[@]}"; do type -P "$name"; ldd "$(type -P "$name")" | grep -o '/[^ )]*'; done |
+           sort -u | xargs cp -L --parents -t "$ram" &&
+         mount --rbind /dev "$ram/dev" && mount -t proc proc "$ram/proc" && mount -t sysfs sysfs "$ram/sys" &&
+         chroot "$ram" "$shell" -c 'for t; do "$t" --version || exit; done' - "${TOOLS[@]}" >/dev/null
+       }; then
+    umount -R "$ram"
+    echo "Could not load the tools into memory. Nothing was erased."
+    exit 1
+  fi
+
+  while read -r name _; do
+    case $name in Filename|/dev/zram*) continue ;; esac
+    swapoff "$name" || { umount -R "$ram"; echo "Could not turn off swap on $name. Nothing was erased."; exit 1; }
+  done < /proc/swaps
+
+  # make every filesystem read-only so nothing gets written back
+  sync
+  echo u > /proc/sysrq-trigger
+  for _ in {1..5}; do
+    sleep 1
+    writable=$(awk '$1 ~ "^/dev/" && $4 ~ "^rw" {print $2}' /proc/mounts)
+    [ -n "$writable" ] || break
+  done
+  for dir in $writable; do fsfreeze -f "$dir" 2>/dev/null; done
+
+  # a session of its own keeps it going if the terminal dies
+  env -i PATH="$PATH" TERM="$TERM" WIPE_DISKS="${drives[*]}" setsid chroot "$ram" "$shell" /wipe -s &
+  child=$!
+  trap 'kill -- "-$child"; echo; echo "Stopped. Wipe NOT complete."; exit 1' INT
+  wait "$child"
+  exit
+}
+
+sectors_written() {
+  local f
+  read -ra f 2>/dev/null < "/sys/class/block/${1##*/}/stat"
+  echo "${f[6]:-0}"
+}
+
+release() {   # unmounts and closes everything on a device, fails if something is still in use
+  local name type
+  while read -r name type; do
+    umount -A "$name"
+    case $type in
+      crypt|lvm|dm) dmsetup remove --retry "$name" ;;
+      raid*|md*) mdadm --stop "$name" ;;
+    esac
+  done < <(lsblk -nrpo NAME,TYPE "$1" | tac) &>/dev/null
+  ! lsblk -nrpo TYPE,MOUNTPOINTS "$1" | grep -qvE '^(disk|part) *$'
+}
+
+zero_part() {   # $1 = device, $2 = its size, $3 = start, $4 = length
+  local len=$(( $4 < $2 - $3 ? $4 : $2 - $3 ))
+  dd if=/dev/zero of="$1" bs=4M count="$len" seek="$3" iflag=count_bytes \
+     oflag=direct,seek_bytes conv=nocreat,notrunc status=none 2>/dev/null
+}
+
+# goes around what the drive rejects, so one bad spot doesn't leave the rest untouched
+zero_around() {   # $1 = device, $2 = its size, $3 = start; prints why it failed, if it did
+  local at part bad=0 streak=0
+  for ((at = $3; at < $2; at += STEP)); do
+    zero_part "$1" "$2" "$at" "$STEP" && { streak=0; continue; }
+    for ((part = at; part < at + STEP && part < $2; part += MIB)); do
+      zero_part "$1" "$2" "$part" "$MIB" && { streak=0; continue; }
+      blockdev --getsize64 "$1" &>/dev/null || { echo "unplugged"; return; }
+      bad=$((bad + 1)) streak=$((streak + 1))
+      (( streak < 64 )) || { echo "drive stopped accepting writes"; return; }
+    done
+  done
+  (( bad == 0 )) || echo "$bad MiB could not be written"
+}
+
+is_blank() {   # reads 64 samples spread over the device, both ends included
+  local i at
+  for ((i = 0; i < 64; i++)); do
+    at=$(( ($2 - 131072) * i / 63 / 4096 * 4096 ))
+    [ "$(set -o pipefail
+         dd if="$1" bs=128K count=2 skip="$at" iflag=direct,skip_bytes status=none 2>/dev/null |
+           tr -d '\0' | wc -c || echo unreadable)" = 0 ] || return 1
+  done
+}
+
+strip_drive() {   # removes every filesystem and then the partition table
+  lsblk -nrpo NAME "$1" | tac | xargs -n 1 wipefs -qa
+} &>/dev/null
+
+erase() {   # $1 = device, $2 = its size, $3 = status file
+  local d=$1 size=$2 out=$3 from at err bad try
+  exec 9< "$d"   # while this is open, a drive plugged in later can't get the same name
+
+  [ "$(blockdev --getro "$d")" != 1 ] || { echo "FAILED (write-protected)" > "$out"; return; }
+  if [ -z "$system" ]; then
+    release "$d" && strip_drive "$d"   # the wipe goes ahead even if this fails
+  fi
+
+  # the desktop may still be mounting a drive that was just plugged in
+  for try in {1..5}; do
+    [ -n "$system" ] || release "$d" || { err="cannot open: in use"; sleep 1; continue; }
+    echo "wiping" > "$out"
+    from=$(sectors_written "$d")
+    err=$(blkdiscard -z ${system:+-f} -p "$STEP" "$d" 2>&1 < /dev/null) && err= && break
+    [[ $err == *"cannot open"* ]] || break
+    sleep 1
+  done
+  if [ -n "$err" ]; then
+    [[ $err != *"cannot open"* ]] || { echo "FAILED (${err##*: })" > "$out"; return; }
+    at=$(( (($(sectors_written "$d") - from) * 512 / STEP - 1) * STEP ))
+    bad=$(zero_around "$d" "$size" $(( at > 0 ? at : 0 )))
+    [ -z "$bad" ] || { echo "FAILED ($bad)" > "$out"; return; }
+  fi
+
+  echo "checking" > "$out"
+  sync "$d" && is_blank "$d" "$size" || { echo "FAILED (did not read back empty)" > "$out"; return; }
+  # gives an SSD its free blocks back, SD cards can read back as all ones after it
+  [[ $d == /dev/mmcblk* ]] || blkdiscard ${system:+-f} "$d" &>/dev/null < /dev/null
+  [ -n "$system" ] || blockdev --rereadpt "$d"
+  echo "done" > "$out"
+}
+
+span() { (( $1 < 3600 )) && echo "$(($1 / 60))m $(($1 % 60))s" || echo "$(($1 / 3600))h $(($1 / 60 % 60))m"; }
+
+draw() {
+  local i st bar sectors rate
+  for i in "${!drives[@]}"; do
+    read -r st < "$tmp/$i"
+    case $st in
+      wiping)
+        sectors=$(( $(sectors_written "${drives[i]}") - start[i] ))
+        (( sectors * 51200 / size[i] <= pct[i] )) || pct[i]=$(( sectors * 51200 / size[i] ))
+        (( pct[i] < 100 )) || pct[i]=99
+        rate=$(( sectors / 2048 / (SECONDS + 1) ))
+        (( rate < 1 )) || st+="  $rate MiB/s  $(span $(( (size[i] / 512 - sectors) / 2048 / rate ))) left" ;;
+      checking) pct[i]=99 ;;
+      done|*"could not be written"*) pct[i]=100 ;;
+    esac
+    printf -v bar '%*s' $(( pct[i] / 4 )) ''
+    printf '%-8s %6s [%-25s] %3d%%  %s%b\n' \
+      "${drives[i]##*/}" "${human[i]}" "${bar// /#}" "${pct[i]}" "$st" "${live:+\\033[K}"
+  done
+}
+
+if [ -n "$WIPE_DISKS" ] && [ -n "$system" ]; then
+  read -ra drives <<< "$WIPE_DISKS"
+  trap '' HUP PIPE
+elif [ -n "$system" ]; then
+  mapfile -t drives < <(system_disks)
+  (( ${#drives[@]} )) || { echo "Could not find the disk this system runs from."; exit 1; }
+  [ -w /proc/sysrq-trigger ] || { echo "This kernel has no /proc/sysrq-trigger."; exit 1; }
+  run_from_ram
+else
+  for d in $(external_disks); do
+    used=$(system_mount "$d")
+    [ -z "$used" ] || echo "Leaving ${d##*/} alone, it is in use at $used"
+  done
+  found=$(find_drives)
+  if [ -z "$found" ]; then
+    echo "Waiting for external drives. Anything you plug in will be ERASED. (Ctrl+C to quit)"
+    quiet=0
+    # start once at least one drive is there and nothing has changed for 10 seconds
+    while [ -z "$found" ] || (( quiet < 10 )); do
+      sleep 1
+      now=$(find_drives)
+      if [ "$now" = "$found" ]; then
+        quiet=$((quiet + 1))
+      else
+        found=$now quiet=0
+        [ -z "$found" ] || echo "  $(wc -l <<< "$found") drive(s) detected..."
+      fi
+    done
+  fi
+  mapfile -t drives <<< "$found"
+fi
+
+tmp=$(mktemp -d)
+live=
+[ ! -t 1 ] || { live=1; printf '\033[?7l'; }   # long lines would break the redraw
+trap 'rm -rf "$tmp"; [ -z "$live" ] || printf "\033[?7h"' EXIT
+trap 'echo; echo "Stopped. Wipe NOT complete."; trap - TERM; kill 0' INT
+
+if [ -n "$system" ]
+then echo "Wiping this system from ${#drives[@]} drive(s)."
+else echo "Wiping ${#drives[@]} drive(s). Do not unplug."
+fi
+SECONDS=0
+for i in "${!drives[@]}"; do
+  d=${drives[i]}
+  size[i]=$(blockdev --getsize64 "$d")
+  human[i]=$(numfmt --to=iec "${size[i]}")
+  start[i]=$(sectors_written "$d")
+  pct[i]=0
+  echo "formatting" > "$tmp/$i"
+  erase "$d" "${size[i]}" "$tmp/$i" 2>/dev/null &
+done
+
+[ -z "$live" ] || draw
+while [ -n "$(jobs -rp)" ]; do
+  sleep 1
+  [ -z "$live" ] || { printf '\033[%dA' ${#drives[@]}; draw; }
+done
+wait
+[ -z "$live" ] || printf '\033[%dA' ${#drives[@]}
+draw
+
+ok=0
+for i in "${!drives[@]}"; do
+  read -r st < "$tmp/$i"
+  [ "$st" != done ] || ok=$((ok + 1))
+done
+failed=$(( ${#drives[@]} - ok ))
+printf '\nPROCESS COMPLETE in %s: %d wiped, %d failed.\n' "$(span $SECONDS)" "$ok" "$failed"
+
+if [ -n "$system" ]; then
+  (( failed == 0 )) || { echo "Hold the power button to turn the computer off."; exit 1; }
+  echo "Powering off."
+  sleep 5
+  echo o > /proc/sysrq-trigger
+fi
+exit $(( failed > 0 ))

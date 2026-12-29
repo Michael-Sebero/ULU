@@ -245,11 +245,15 @@
  
 ..................................................................................................................................................
 
- / PLAN S /
+ / WIPE /
  
- . plan-s
+ . wipe
  
- - This command deletes all of your system files and makes them mostly unrecoverable.
+ . wipe -s
+ 
+ - This command strips all external devices detected on the system (USB drives, SD cards and Thunderbolt disks) of their partitions and filesystems, then wipes them. They are left blank.
+ 
+ - The -s flag wipes the disks the system is running from, then powers off.
  
 ..................................................................................................................................................
 
